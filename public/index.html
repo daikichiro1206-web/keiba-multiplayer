@@ -524,7 +524,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase36';
+const CLIENT_BUILD = 'phase37';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -770,7 +770,8 @@ function crowdScene() {
     }
     if (!fNick) return { remain: RACE_DIST - d1, gapTop, focusRank: 1, focusGap: 0 };
     const fd = runners.get(fNick) ? runners.get(fNick).dist : 0;
-    let rk = 1; runners.forEach(r => { if (r.dist > fd) rk++; });
+    let rk = (runners.get(fNick) || {}).srvRank || 0; // サーバー確定順位を優先（フェーズ37）
+    if (!rk) { rk = 1; runners.forEach(r => { if (r.dist > fd) rk++; }); }
     return { remain: RACE_DIST - d1, gapTop, focusRank: rk, focusGap: d1 - fd };
   }
   return { remain: RACE_DIST - d1, gapTop, focusRank: myRank, focusGap: d1 - myDist };
@@ -919,7 +920,7 @@ function connectWs() {
     else if (m.type === 'gateTiming') { startGateTimingPhase(m); }
     else if (m.type === 'countdown') { startCountdown(m); }
     else if (m.type === 'raceStart') { beginRace(m.field, m.meta); }
-    else if (m.type === 'state') { applyState(m.runners); }
+    else if (m.type === 'state') { applyState(m.runners, m.rt); }
     else if (m.type === 'runnerFinished') { finishTimes.set(m.nickname, m.t); }
     else if (m.type === 'watchAborted') { racing = false; crowdStop(); refreshProfile().then(() => showHome()); }
     else if (m.type === 'results') { showResults(m); }
@@ -2967,6 +2968,7 @@ function setupField(field) {
   finishTimes = new Map(); flashDone = false; photoShownAt = 0; photoActive = false;
   crowdStop(); // フェーズ30: 前レースの歓声が残っていたら止める（beginRace で改めて開始）
   replayFrames = []; replayAcc = 0; gateTow = 0; myGateT = 0;
+  resetSyncState(); myReports = []; myDivergence = 0; frameSnapPos = null; // フェーズ37: 同期基盤のリセット
   closeInfo = null; closeMode = false; closeAutoDone = false; closePhase = 'run'; closeStartRemainM = null;
   $('foulTag').textContent = '反則 0回'; $('foulTag').classList.remove('foul-bad');
   $('photoUI').style.display = 'none'; $('photoCanvas').style.display = 'none';
@@ -2989,6 +2991,7 @@ function setupField(field) {
   sorted.forEach((f, i) => {
     runners.set(f.nickname, {
       dist: 0, lane: f.lane, speed: 0, npc: f.npc, horseId: f.horseId,
+      srvRank: 0,
       smoothDist: 0, smoothLane: f.lane, animSpeed: 0, phase: Math.random() * 6,
       visLatOff: 0, laneVel: 0, stateAt: 0,
       style: f.style || '先行', jockey: f.jockey || '', horseName: f.horseName || '',
@@ -3470,6 +3473,10 @@ function runnerWorld(nick) {
   return { ...p, dist: d, r };
 }
 function leaderNick() {
+  // サーバー確定のライブ順位があれば 1 位をそのまま使う（フェーズ37）
+  let rankOne = null;
+  runners.forEach((r, n) => { if (r.srvRank === 1) rankOne = n; });
+  if (rankOne) return rankOne;
   let best = null, bd = -1;
   runners.forEach((r, n) => { const d = n === myName && !watchMode ? myDist : r.dist; if (d > bd) { bd = d; best = n; } });
   return best;
@@ -3817,15 +3824,127 @@ function stepPhysics(dt, now) {
   if (myLat > LAT_MAX) { myLat = LAT_MAX; latVel = Math.min(0, latVel); }
   if (myLat < -LAT_MAX) { myLat = -LAT_MAX; latVel = Math.max(0, latVel); }
 }
-function applyState(list) {
-  let myD = myDist;
-  const arr = list.map(r => ({ nick: r.nickname, d: r.nickname === myName ? myD : r.dist }));
-  arr.sort((a, b) => b.d - a.d);
-  myRank = arr.findIndex(a => a.nick === myName) + 1 || fieldSize;
+/* ==== フェーズ37 同期基盤（ここから）: サーバー時刻ベースの補間 ====
+   位置ズレの原因は、旧方式が「受信した瞬間のローカル時刻」を起点に
+   デッドレコニング外挿＋指数平滑していたこと。受信ジッターや平滑の履歴が
+   クライアントごとに違うため、同じ馬が画面ごとに違う場所に見えていた。
+   新方式は全クライアント共通の描画規則にする:
+     1. state 配信（100ms毎・サーバーレース時刻 rt つき）をバッファする
+     2. サーバーレース時計を「最小遅延サンプルのオフセット」で推定する
+        （オフセット = 受信ローカル時刻 − rt の直近6秒での最小値。
+         一番速く届いた便が最も真値に近い、というネットコードの定石）
+     3. 描画は「推定サーバー現在時刻 − INTERP_DELAY_SEC」の位置を、
+        その時刻を挟む2つのスナップショットから線形補間して決める
+   描画位置はスナップショット列と推定時刻だけで決まるため、受信タイミング
+   の揺れはオフセット推定の誤差（通常は数十ms＝距離で数十cm）までしか
+   効かない。外挿は最新スナップショットより先を読む場合だけ（最大0.3秒）。
+   この一連の関数は DOM に触らない純粋ロジックで、テストから抽出して
+   「2クライアントが同じサーバー時刻で参照する位置の一致」を数値検証する。 */
+const INTERP_DELAY_SEC = 0.15; // 共通の描画遅延（秒）: 全員が同じ過去時刻を描く
+const SNAP_RT_SPAN = 2.5;      // スナップショットを保持する rt の幅（秒）
+let snapBuf = [];              // [{ rt, pos: Map(nickname -> {d, l, s}) }]
+let rtOffSamples = [];         // [{ p, off }] off = 受信ローカル秒 − rt
+let rtOffsetEst = null;        // サーバーレース時計のオフセット推定
+let lastStateRt = -1;          // 直近に受けた rt（レース切替/早回しの検出用）
+function resetSyncState() {
+  snapBuf = []; rtOffSamples = []; rtOffsetEst = null; lastStateRt = -1;
+}
+function noteStateRt(rt, perfSec) {
+  if (lastStateRt >= 0) {
+    if (rt < lastStateRt - 0.5) {
+      // レースが切り替わった（rt が 0 付近へ戻った）: 時計対応ごと作り直す
+      snapBuf = []; rtOffSamples = []; rtOffsetEst = null;
+    } else if (rt > lastStateRt + 0.5) {
+      // 観戦スキップ等の早回し: 跳躍前のスナップショットは補間に使えない
+      snapBuf = [];
+    }
+  }
+  lastStateRt = rt;
+  rtOffSamples.push({ p: perfSec, off: perfSec - rt });
+  while (rtOffSamples.length && rtOffSamples[0].p < perfSec - 6) rtOffSamples.shift();
+  let m = Infinity;
+  for (const s of rtOffSamples) if (s.off < m) m = s.off;
+  rtOffsetEst = m === Infinity ? null : m;
+}
+function estServerRt(perfSec) {
+  return rtOffsetEst == null ? null : perfSec - rtOffsetEst;
+}
+function pushSnapshot(rt, entries) {
+  const pos = new Map();
+  for (const e of entries) pos.set(e.nickname, { d: e.dist, l: e.lane, s: e.speed || 0 });
+  snapBuf.push({ rt, pos });
+  while (snapBuf.length > 2 && snapBuf[1].rt < rt - SNAP_RT_SPAN) snapBuf.shift();
+  while (snapBuf.length > 40) snapBuf.shift();
+}
+function sampleSnapshots(rtQuery) {
+  const out = new Map();
+  if (!snapBuf.length || rtQuery == null) return out;
+  const first = snapBuf[0], last = snapBuf[snapBuf.length - 1];
+  if (rtQuery <= first.rt) {
+    first.pos.forEach((v, k) => out.set(k, { d: v.d, l: v.l }));
+    return out;
+  }
+  if (rtQuery >= last.rt) {
+    // 最新より先: 速度で最大0.3秒だけ外挿（通常は描画遅延の範囲内では起きない）
+    const extra = Math.min(0.3, rtQuery - last.rt);
+    last.pos.forEach((v, k) => out.set(k, { d: v.d + v.s * extra, l: v.l }));
+    return out;
+  }
+  let i = snapBuf.length - 1;
+  while (i > 0 && snapBuf[i].rt > rtQuery) i--;
+  const a = snapBuf[i], b = snapBuf[i + 1];
+  const k = (rtQuery - a.rt) / Math.max(1e-6, b.rt - a.rt);
+  b.pos.forEach((v, nick) => {
+    const va = a.pos.get(nick);
+    if (!va) out.set(nick, { d: v.d, l: v.l });
+    else out.set(nick, { d: va.d + (v.d - va.d) * k, l: va.l + (v.l - va.l) * k });
+  });
+  a.pos.forEach((v, nick) => { if (!out.has(nick)) out.set(nick, { d: v.d, l: v.l }); });
+  return out;
+}
+/* ==== フェーズ37 同期基盤（ここまで） ==== */
+
+/* 自馬のサーバー受理位置との乖離（フェーズ37）:
+   自分の位置はサーバーが「申告を速度上限で検証して受理した値」を全員へ
+   配っている。友達の画面の自分はその受理位置（を補間したもの）であり、
+   自分の画面の自分はローカル物理位置。通常は申告どおり受理されるので
+   乖離は小さいが、上限で切り捨てられると受理位置が遅れ続ける。その場合
+   だけ、受理位置へ緩やかに補正して乖離が拡大しないようにする。
+   乖離の推定: state の rt（サーバーが組み立てたレース時刻）と時計
+   オフセットから「組み立て時点のローカル時刻」を逆算し、その時点の
+   自分の申告距離（myReports）と受理距離の差を取る。組み立て時刻の
+   推定誤差（最小片道遅延ぶん、0.015秒を差し引いて近似）で ±0.3m 程度の
+   誤差が出るため、補正の発動は 0.5m 超に限定し、通常時は完全に無力。 */
+let myReports = [];    // [{p, d}] pos 送信履歴（p = performance.now 秒）
+let myDivergence = 0;  // サーバー受理位置 − 自分の位置（推定値・補正対象）
+function noteMyServerEcho(list, rt) {
+  if (watchMode || myFinished || finishTimes.has(myName)) { myDivergence = 0; return; }
+  const me = list.find(r => r.nickname === myName);
+  if (!me || rt == null || rtOffsetEst == null || myReports.length < 2) return;
+  const compPerf = rt + rtOffsetEst - 0.015; // state 組み立て時点のローカル時刻（推定）
+  let expected = null;
+  for (let i = 0; i < myReports.length; i++) {
+    if (myReports[i].p >= compPerf) {
+      const b = myReports[i], a = myReports[i - 1];
+      expected = a ? a.d + (b.d - a.d) * ((compPerf - a.p) / Math.max(1e-6, b.p - a.p)) : b.d;
+      break;
+    }
+  }
+  if (expected == null) expected = myReports[myReports.length - 1].d;
+  const div = me.dist - expected;
+  myDivergence = Math.abs(div) > 0.5 ? clamp(div, -8, 8) : myDivergence * 0.5;
+}
+function applyState(list, rt) {
+  const perfSec = performance.now() / 1000;
+  if (typeof rt === 'number' && Number.isFinite(rt)) {
+    noteStateRt(rt, perfSec);
+    pushSnapshot(rt, list);
+  }
+  let srvMyRank = 0;
   list.forEach(r => {
     const run = runners.get(r.nickname);
     if (!run) return;
-    // レーンの変化率から横速度を推定（補間のデッドレコニング用）
+    // レーンの変化率から横速度を推定（スナップショットが無い時の予備補間用）
     const nowMs = performance.now();
     if (run.stateAt) {
       const dtS = Math.max(0.03, (nowMs - run.stateAt) / 1000);
@@ -3833,22 +3952,48 @@ function applyState(list) {
     }
     run.stateAt = nowMs;
     run.dist = r.dist; run.lane = r.lane; run.speed = r.speed || 0;
+    run.srvRank = r.rank || 0; // サーバー確定のライブ順位（フェーズ37）
+    if (r.nickname === myName && r.rank) srvMyRank = r.rank;
   });
+  /* 順位はサーバー確定値を使う（フェーズ37）。旧方式は自分の即時物理距離と
+     他人の遅延したサーバー距離を混ぜて順位を計算していたため、画面ごとに
+     順位が食い違っていた。rank が無い旧サーバー相手のときだけ従来計算に
+     フォールバックする。 */
+  if (srvMyRank) myRank = srvMyRank;
+  else {
+    const arr = list.map(r => ({ nick: r.nickname, d: r.nickname === myName ? myDist : r.dist }));
+    arr.sort((a, b) => b.d - a.d);
+    myRank = arr.findIndex(a => a.nick === myName) + 1 || fieldSize;
+  }
+  noteMyServerEcho(list, typeof rt === 'number' ? rt : null);
 }
-/* 他馬の補間（デッドレコニング付き）: 10Hz配信をそのまま指数平滑すると
-   速度ぶんだけ描画位置が遅れる（実測で平均 約3.3m）。配信に含まれる速度と
-   推定した横速度で「今この瞬間の推定位置」を平滑の目標にし、遅れを消す。
-   外挿ホライズン = 前回配信からの経過時間 ＋ 平滑の追従遅れ（率6/s の
-   時定数 1/6 秒）、合計で最大0.30秒に制限（行き過ぎ防止）。実測では
-   平均遅れ 約3.3m → 約0.2m になり、画面上の隊列がサーバーの隊列
-   （＝1人用の展開）とほぼ一致する。 */
-function smoothRunner(r, dt, now) {
-  const age = r.stateAt ? Math.min(0.30, Math.max(0, (now - r.stateAt) / 1000) + 1 / 6) : 0;
-  const tDist = r.dist + (r.speed || 0) * age;
-  const tLane = r.lane + (r.laneVel || 0) * age;
+/* 他馬の補間（フェーズ37: サーバー時刻ベースのバッファ補間に刷新）。
+   旧方式は受信時刻起点のデッドレコニング外挿＋指数平滑で、平均遅れは
+   約0.2mまで消せていたが、受信ジッターと平滑履歴がクライアントごとに
+   違うため「画面ごとの位置の食い違い」が残っていた。新方式では
+   raceLoop がフレームに1回だけ sampleSnapshots（推定サーバー時刻 −
+   INTERP_DELAY_SEC）で全頭ぶんの補間位置を計算し、ここではそれを
+   smoothDist/smoothLane へそのまま載せる（描画・反則判定・リプレイ記録は
+   従来どおり smooth 系を読む）。全クライアントが同じスナップショット列を
+   同じ規則で補間するので、見え方が揃う。代償として他馬は一律
+   INTERP_DELAY_SEC（0.15秒）だけ過去を描くが、これは全員共通で相対的な
+   隊列・着差の見え方は変わらない。自馬は従来どおり即時描画（対象外）。
+   スナップショットがまだ無い場合（発走直後・旧サーバー）だけ旧来の
+   外挿平滑にフォールバックする。 */
+let frameSnapPos = null; // このフレームの補間結果（Map）。raceLoop で計算
+function smoothRunner(r, nick, dt, now) {
   const prev = r.smoothDist;
-  r.smoothDist += (tDist - r.smoothDist) * Math.min(1, dt * 6);
-  r.smoothLane += (tLane - r.smoothLane) * Math.min(1, dt * 6);
+  const pos = frameSnapPos ? frameSnapPos.get(nick) : null;
+  if (pos) {
+    r.smoothDist = pos.d;
+    r.smoothLane = pos.l;
+  } else {
+    const age = r.stateAt ? Math.min(0.30, Math.max(0, (now - r.stateAt) / 1000) + 1 / 6) : 0;
+    const tDist = r.dist + (r.speed || 0) * age;
+    const tLane = r.lane + (r.laneVel || 0) * age;
+    r.smoothDist += (tDist - r.smoothDist) * Math.min(1, dt * 6);
+    r.smoothLane += (tLane - r.smoothLane) * Math.min(1, dt * 6);
+  }
   r.animSpeed = dt > 0 ? (r.smoothDist - prev) / dt : 0;
 }
 let frameTimeScale = 1; // 自馬の時計の倍率（フェーズ26で接戦スロー廃止のため常に1）。脚アニメを物理と同じ時計で進めるために updateMeshes へ渡す
@@ -3934,13 +4079,28 @@ function raceLoop(now) {
     if (sendAcc >= 0.05) {
       sendAcc = 0;
       send({ type: 'pos', dist: Math.min(myDist, RACE_DIST), lane: latToLane(myLat), pace: paceKey, whip: now < whipUntil, fouls: foulCount });
+      // 申告履歴（フェーズ37: サーバー受理位置との乖離測定に使う）
+      myReports.push({ p: now / 1000, d: Math.min(myDist, RACE_DIST) });
+      while (myReports.length && myReports[0].p < now / 1000 - 4) myReports.shift();
+    }
+    /* 自馬の緩やかな補正（フェーズ37）: サーバー受理位置との乖離が 0.5m を
+       超えたときだけ、最大 1.2m/s・乖離の 1.5/s の割合で自位置を寄せる。
+       横移動やペース操作には一切触れず、通常時（乖離 0.5m 以内）は無力。
+       補正量は走行速度（約17m/s）の最大でも 7% 程度で、引っ張られる
+       感覚なく数秒で乖離が解消する側にだけ働く。 */
+    if (!myFinished && Math.abs(myDivergence) > 0.5) {
+      const corr = clamp(myDivergence * 1.5 * rawDt, -1.2 * rawDt, 1.2 * rawDt);
+      myDist += corr;
+      myDivergence -= corr;
     }
     flashCheck(myName, '');
   }
-  // 他馬の補間（デッドレコニング付き smoothRunner）
+  // 他馬の補間（フェーズ37: 共通バッファ補間。フレームに1回だけ全頭ぶん計算）
+  const estRtNow = estServerRt(now / 1000);
+  frameSnapPos = estRtNow != null ? sampleSnapshots(estRtNow - INTERP_DELAY_SEC) : null;
   runners.forEach((r, nick) => {
     if (nick === myName) return;
-    smoothRunner(r, rawDt, now);
+    smoothRunner(r, nick, rawDt, now);
   });
   updateVisOffsets(rawDt);
   recordReplay(rawDt);
@@ -4111,6 +4271,15 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
   window.__km = {
     dustAlive: () => dust ? Array.from(dust.life).filter((v, i) => v < dust.maxLife[i]).length : -1,
     strideLenOf, coursePoint, trackPoint,
+    // 検証用（フェーズ37）: 指定サーバー時刻における全ランナーの補間位置 {nick: [dist, lane]}。
+    // 2画面で同じ rt を渡して返値を比べれば、画面間の位置ズレを数値で測れる。
+    syncAt: rt => { const o = {}; sampleSnapshots(rt).forEach((v, k) => { o[k] = [+v.d.toFixed(2), +v.l.toFixed(2)]; }); return o; },
+    syncInfo: () => ({
+      rtOffset: rtOffsetEst, snaps: snapBuf.length, lastRt: lastStateRt,
+      estRt: estServerRt(performance.now() / 1000),
+      divergence: +myDivergence.toFixed(2),
+      mySrvRank: (runners.get(myName) || {}).srvRank || 0, myRank,
+    }),
     // 検証用: sim 1m あたりのワールド移動量（全周20点）。1人用は全周 1.000
     worldScale: () => {
       const out = [];
@@ -4673,7 +4842,7 @@ function updateHUD() {
     const fr = focus ? runners.get(focus) : null;
     const fd = fr ? fr.dist : 0, fspd = fr ? (fr.speed || fr.animSpeed || 0) : 0;
     const sorted = [...runners.entries()].map(([n, r]) => ({ n, d: r.dist })).sort((a, b) => b.d - a.d);
-    const frank = sorted.findIndex(x => x.n === focus) + 1 || fieldSize;
+    const frank = (fr && fr.srvRank) || (sorted.findIndex(x => x.n === focus) + 1 || fieldSize); // サーバー確定順位を優先（フェーズ37）
     const fremain = Math.max(0, RACE_DIST - fd);
     $('rankNum').textContent = frank;
     $('rankLabel').textContent = (fr ? fr.horseName : '') + ' / ' + fieldSize + '頭中';
@@ -4693,7 +4862,7 @@ function updateHUD() {
     $('msgPlate').textContent = camMode === 'bet' ? '買い目の馬を追跡中' : '観戦中';
     barDots.forEach((dot, nick) => {
       const r = runners.get(nick);
-      dot.style.left = clamp((r ? r.dist : 0) / RACE_DIST * 100, 0, 99.5) + '%';
+      dot.style.left = clamp((r ? r.smoothDist : 0) / RACE_DIST * 100, 0, 99.5) + '%'; // 3D描画と同じ補間位置（フェーズ37）
     });
     return;
   }
@@ -4720,7 +4889,7 @@ function updateHUD() {
     : slipActive && paceKey !== 'hold' ? 'スリップで温存中' : '—';
   barDots.forEach((dot, nick) => {
     const r = runners.get(nick);
-    const d = nick === myName ? myDist : (r ? r.dist : 0);
+    const d = nick === myName ? myDist : (r ? r.smoothDist : 0); // 他馬は3D描画と同じ補間位置（フェーズ37）
     dot.style.left = clamp(d / RACE_DIST * 100, 0, 99.5) + '%';
   });
 }
