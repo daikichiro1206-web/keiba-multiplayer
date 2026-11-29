@@ -20,7 +20,7 @@ const CAT = require('./catalog');
    混在状態のまま公開され、1200m指定が旧カタログの距離リストに無く黙って2000mに
    化けた。/health と認証応答でこの値を返し、クライアントが不一致を検出して
    画面に警告を出すことで、混在デプロイを即座に可視化する。 */
-const BUILD_VERSION = 'phase36';
+const BUILD_VERSION = 'phase37';
 /* 距離の受理: 数値化してから判定する（文字列 "1200" 等の型違いを黙って
    2000m に化けさせない）。不正値のフォールバック時はログに残す。 */
 function validDistance(v) {
@@ -980,7 +980,9 @@ function startRace(room) {
     const now = Date.now();
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     tickNpcs(room, dt, now);
-    broadcast(room, { type: 'state', t: now, runners: allPositions(room) });
+    // rt = サーバーレース時刻（秒）。全クライアントが同じスナップショット列を
+    // この時刻で補間描画するための共通時間軸（フェーズ37）。t は従来の壁時計。
+    broadcast(room, { type: 'state', t: now, rt: Math.round((room.raceClock || 0) * 1000) / 1000, runners: allPositions(room) });
     checkRaceEnd(room, now);
   }, 100);
 }
@@ -1020,15 +1022,42 @@ function tickNpcsStep(room, dt, now) {
   for (const n of room.npcs) stepNpc(room, view, n, dt, now);
   separateRunners(room, view, dt);
 }
+/* ライブ順位（フェーズ37）: レース中の順位表示をサーバー権威にするため、
+   ティック時点の確定順位を state 配信に同梱する。並び規則は finishRace の
+   生着順と同一（完走はゴール時刻順 → 未完走は距離順）。クライアントは
+   この rank をそのまま表示し、ローカル位置からの逆算はしない（旧版は
+   自分の即時物理距離と他人の遅延したサーバー距離を混ぜて順位を計算して
+   いたため、画面ごとに順位が食い違っていた）。 */
+function liveRankMap(room) {
+  const clockOf = r => r.npc
+    ? (r.finishClock != null ? r.finishClock : Infinity)
+    : (r.finishClock != null ? r.finishClock
+      : (r.finishAt != null ? (r.finishAt - room.raceStartAt) / 1000 : Infinity));
+  const all = room.mode === 'watch' ? [...room.npcs] : [...room.members.values(), ...room.npcs];
+  const sorted = [...all].sort((a, b) => {
+    const ca = clockOf(a), cb = clockOf(b);
+    if (ca !== Infinity && cb !== Infinity) return ca - cb;
+    if (ca !== Infinity) return -1;
+    if (cb !== Infinity) return 1;
+    if (b.dist !== a.dist) return b.dist - a.dist;
+    return (a.lane || 0) - (b.lane || 0); // 同距離はレーンで決定的に割る
+  });
+  const map = new Map();
+  sorted.forEach((r, i) => map.set(r.nickname, i + 1));
+  return map;
+}
 function allPositions(room) {
+  const ranks = liveRankMap(room);
   const humans = room.mode === 'watch' ? [] : [...room.members.values()].map(m => ({
     nickname: m.nickname, dist: Math.round(m.dist * 10) / 10, lane: m.lane,
     speed: Math.round(m.speed * 10) / 10, finished: m.finished, npc: false,
+    rank: ranks.get(m.nickname) || 0,
   }));
   const npcs = room.npcs.map(n => ({
     nickname: n.nickname, dist: Math.round(n.dist * 10) / 10,
     lane: Math.round((8.5 + n.lat / LANE_W_S) * 100) / 100, // 現在の横位置を連続レーンで配信
     speed: Math.round(n.speed * 10) / 10, finished: n.finished, npc: true,
+    rank: ranks.get(n.nickname) || 0,
   }));
   return [...humans, ...npcs];
 }
@@ -1260,7 +1289,7 @@ wss.on('connection', ws => {
           if (lead >= target || room.npcs.every(n => n.finished)) break;
           tickNpcs(room, 0.05, Date.now());
         }
-        broadcast(room, { type: 'state', t: Date.now(), runners: allPositions(room) });
+        broadcast(room, { type: 'state', t: Date.now(), rt: Math.round((room.raceClock || 0) * 1000) / 1000, runners: allPositions(room) });
         checkRaceEnd(room, Date.now());
         break;
       }
@@ -1426,4 +1455,4 @@ if (require.main === module) (async () => {
 })();
 
 /* テスト/計測用エクスポート（require された時だけ有効。通常起動では使わない） */
-module.exports = { buildField, tickNpcs, makeNpc, npcMakePlan, CAT, SPEED_MULT, TRACK_LEN };
+module.exports = { buildField, tickNpcs, makeNpc, npcMakePlan, CAT, SPEED_MULT, TRACK_LEN, liveRankMap, allPositions };
