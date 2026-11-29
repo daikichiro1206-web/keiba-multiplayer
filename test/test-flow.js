@@ -491,6 +491,113 @@ async function main() {
     ok(res1k.standings.length === 18 && res1k.meta && res1k.meta.distance === 1200, '1200m: 結果が返る');
     c1k.ws.close();
 
+    console.log('— 位置・順位の同期統一（フェーズ37） —');
+    // 部屋レースで state 配信を数秒ぶん収録し、
+    // (1) 両クライアントが受け取るペイロード（rt・rank・位置）が完全一致すること
+    // (2) rank がサーバー側の並び規則（完走→未完走・未完走同士は距離降順）と一致すること
+    // (3) クライアントの補間基盤（public/index.html から抽出）を2つ用意し、
+    //     到着ジッターの違う条件で同じスナップショット列を流しても、同じ
+    //     サーバー時刻で参照する各ランナーの位置が 0.5m 以内で一致すること
+    // を確認する。人間プレイヤーは pos を送らない（サーバー受理位置は 0 で
+    // 固定され、その値が全員へ同じく配られることも (1) に含まれる）。
+    const ca5 = await connect(a.token);
+    const cb5 = await connect(b.token);
+    await ca5.waitFor('welcome'); await cb5.waitFor('welcome');
+    send(ca5, { type: 'createRoom', distance: 2000 });
+    const sRoom = await ca5.waitFor('room');
+    send(cb5, { type: 'joinRoom', code: sRoom.room.code });
+    await cb5.waitFor('room');
+    const smA = ca5.inbox.length, smB = cb5.inbox.length;
+    send(ca5, { type: 'ready', ready: true });
+    send(cb5, { type: 'ready', ready: true });
+    await waitSince(ca5, smA, 'gateTiming');
+    send(ca5, { type: 'gateInput', gateT: 0.8, boost: false });
+    send(cb5, { type: 'gateInput', gateT: 0.8, boost: false });
+    await waitSince(ca5, smA, 'raceStart');
+    await waitSince(cb5, smB, 'raceStart');
+    await wait(1500); // NPC が十分に加速してから収録する
+    const capMarkA = ca5.inbox.length, capMarkB = cb5.inbox.length;
+    await wait(3000);
+    const statesA = ca5.inbox.slice(capMarkA).filter(m => m.type === 'state');
+    const statesB = cb5.inbox.slice(capMarkB).filter(m => m.type === 'state');
+    ok(statesA.length >= 20 && statesB.length >= 20,
+      `同期: state 配信を両者とも収録（A ${statesA.length}件 / B ${statesB.length}件）`);
+    const byRtB = new Map(statesB.map(s => [s.rt, s]));
+    let paired = 0, payloadMismatch = 0, rankBad = 0, rtBad = 0, prevRt = -1;
+    for (const s of statesA) {
+      if (!(typeof s.rt === 'number' && s.rt >= 0)) rtBad++;
+      if (typeof s.rt === 'number' && s.rt < prevRt) rtBad++;
+      if (typeof s.rt === 'number') prevRt = s.rt;
+      const t = byRtB.get(s.rt);
+      if (!t) continue;
+      paired++;
+      if (JSON.stringify(s.runners) !== JSON.stringify(t.runners)) payloadMismatch++;
+      const rs = s.runners;
+      const rankSet = new Set(rs.map(r => r.rank));
+      if (rs.length !== 18 || rankSet.size !== 18 || Math.min(...rankSet) !== 1 || Math.max(...rankSet) !== 18) rankBad++;
+      const unfin = rs.filter(r => !r.finished).sort((x, y) => x.rank - y.rank);
+      for (let i = 1; i < unfin.length; i++) if (unfin[i].dist > unfin[i - 1].dist + 1e-9) rankBad++;
+      const finRanks = rs.filter(r => r.finished).map(r => r.rank);
+      const unfinRanks = rs.filter(r => !r.finished).map(r => r.rank);
+      if (finRanks.length && unfinRanks.length && Math.max(...finRanks) > Math.min(...unfinRanks)) rankBad++;
+    }
+    ok(rtBad === 0, '同期: state にサーバーレース時刻 rt が付き単調非減少');
+    ok(paired >= 20 && payloadMismatch === 0,
+      `同期: 両クライアントの state ペイロード（位置・順位）が完全一致（突合 ${paired} 件）`);
+    ok(rankBad === 0, '同期: rank は 1〜18 の連番で並び規則（完走が先・未完走は距離降順）と一致');
+    // (3) 補間の一致: 同期基盤を抽出して到着条件の違う2クライアントを模す
+    const syncSrc = htmlSrc.match(/const INTERP_DELAY_SEC[\s\S]*?フェーズ37 同期基盤（ここまで） ==== \*\//);
+    ok(!!syncSrc, '同期: クライアント同期基盤（index.html）を抽出できる');
+    if (syncSrc) {
+      const mkSyncClient = () => new Function(
+        syncSrc[0] + '\nreturn { noteStateRt, estServerRt, pushSnapshot, sampleSnapshots, INTERP_DELAY_SEC };')();
+      const stream = statesA.filter(s => typeof s.rt === 'number');
+      // 補間の正確さ: スナップショットの時刻ちょうどでは配信値そのものが返る
+      const simExact = mkSyncClient();
+      for (const s of stream) { simExact.noteStateRt(s.rt, 100 + s.rt + 0.03); simExact.pushSnapshot(s.rt, s.runners); }
+      const midSnap = stream[Math.floor(stream.length / 2)];
+      const atKnot = simExact.sampleSnapshots(midSnap.rt);
+      let knotErr = 0;
+      for (const r of midSnap.runners) {
+        const v = atKnot.get(r.nickname);
+        if (v) knotErr = Math.max(knotErr, Math.abs(v.d - r.dist), Math.abs(v.l - r.lane));
+      }
+      ok(knotErr <= 0.001, `同期: 補間はスナップショット時刻で配信値と一致（最大誤差 ${knotErr.toFixed(3)}）`);
+      // 到着モデル: A=基準遅延20ms、B=基準38ms、どちらもジッター0〜25ms。
+      // 両者とも最小遅延サンプルで時計オフセットを推定するため、推定差は
+      // 基準遅延の差（18ms）前後に収まり、17m/s でも 0.31m 程度のズレ見込み。
+      let seed = 987654321;
+      const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+      const simA = mkSyncClient(), simB = mkSyncClient();
+      const T0 = 100.0;
+      for (const s of stream) {
+        simA.noteStateRt(s.rt, T0 + s.rt + 0.020 + rnd() * 0.025); simA.pushSnapshot(s.rt, s.runners);
+        simB.noteStateRt(s.rt, T0 + s.rt + 0.038 + rnd() * 0.025); simB.pushSnapshot(s.rt, s.runners);
+      }
+      const firstRt = stream[0].rt, lastRt = stream[stream.length - 1].rt;
+      let maxDiffD = 0, maxDiffL = 0, queries = 0;
+      for (let q = firstRt + 0.6; q <= lastRt - 0.3; q += 0.23) {
+        const perfQ = T0 + q + 0.06; // 両クライアントが「同じ壁時計の瞬間」に描く場面
+        const rtA = simA.estServerRt(perfQ) - simA.INTERP_DELAY_SEC;
+        const rtB = simB.estServerRt(perfQ) - simB.INTERP_DELAY_SEC;
+        if (rtA == null || rtB == null || rtA < firstRt || rtB < firstRt || rtA > lastRt || rtB > lastRt) continue;
+        const posA = simA.sampleSnapshots(rtA), posB = simB.sampleSnapshots(rtB);
+        queries++;
+        for (const [nick, va] of posA) {
+          const vb = posB.get(nick);
+          if (!vb) continue;
+          maxDiffD = Math.max(maxDiffD, Math.abs(va.d - vb.d));
+          maxDiffL = Math.max(maxDiffL, Math.abs(va.l - vb.l));
+        }
+      }
+      ok(queries >= 8, `同期: 2クライアント比較のクエリ数 ${queries}`);
+      ok(maxDiffD <= 0.5,
+        `同期: 到着ジッターが違っても同じ瞬間の描画位置が一致（距離の最大差 ${maxDiffD.toFixed(3)}m ≤ 0.5m）`);
+      ok(maxDiffL <= 0.1,
+        `同期: 横位置も一致（最大差 ${maxDiffL.toFixed(3)}レーン ≤ 0.1）`);
+    }
+    ca5.ws.close(); cb5.ws.close();
+
     console.log(failures === 0 ? '\n🎉 ALL PASS' : `\n💥 ${failures} FAILURES`);
     process.exitCode = failures === 0 ? 0 : 1;
   } catch (e) {
