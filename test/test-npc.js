@@ -28,7 +28,7 @@ console.log('— NPC個体特性 —');
     if (!(a.temper >= 0 && a.temper < 1)) inRange = false;
     if (a.accelMul !== b.accelMul || a.temper !== b.temper || a.burstMul !== b.burstMul) deterministic = false;
   }
-  ok(inRange, '特性値（加速/持久/コーナー/瞬発/気性）が全50頭で設計範囲内');
+  ok(inRange, '特性値（加速/持久/コーナー/瞬発/気性）が全54頭で設計範囲内');
   ok(deterministic, '特性値は同じ馬で常に同じ（レースを跨いで安定）');
   const traits = CAT.HORSES.map(h => S.makeNpc(room, h, 0, 'J', 1, 0, h.styleKey).accelMul);
   ok(new Set(traits.map(v => v.toFixed(3))).size >= 40, '特性値は馬ごとに異なる（全馬同一ではない）');
@@ -110,13 +110,19 @@ console.log('— NPCレース（1200m・全頭NPC ×5レース集計） —');
   console.log(`  ℹ️ 参考: 1200mでの追込ゲイン (n=${oikoGains.length}, 平均 ${oikoGainAvg.toFixed(1)} 位) — 短距離では平均≈0で統計判定できないため、末脚の検証は下の2000mブロックで行う`);
 }
 
-console.log('— 追込の末脚（2000m・全頭NPC ×3レース集計） —');
+console.log('— 追込の末脚（2000m・全頭NPC ×15レース集計） —');
 {
   // 追込の「直線で順位を上げる」挙動の検証。1200mでは残り400m地点からの
   // ゲインが平均≈0（実測: プラス率44〜48%）で統計的に判定できないため、
-  // 末脚が効く2000mで測る（フェーズ20の実測では平均 +2.5 位）。
+  // 末脚が効く2000mで測る。
+  // フェーズ38で大サンプル実測（60レース）: 真の平均は +0.8〜1.1 位・標準偏差
+  // 約3.8。旧仕様の3レース（n≈8）では標準誤差が約1.3あり、正常でも約25%の
+  // 確率で平均が0以下になる統計的に不足したテストだったため、判定（平均>0）は
+  // そのままにサンプルだけ15レース（n≈38）へ増やした。同実測でフェーズ37
+  // （名簿50頭・ハンデなし）平均 +0.78 に対しフェーズ38（54頭・NPCハンデ
+  // 0.995）は +1.06 で、追込の退行がないことも確認済み。
   const gains = [];
-  for (let r = 0; r < 3; r++) {
+  for (let r = 0; r < 15; r++) {
     let rankAtLate = null;
     const room = runWatchRace(2000, (rm) => {
       const lead = Math.max(...rm.npcs.map(n => n.dist));
@@ -126,7 +132,7 @@ console.log('— 追込の末脚（2000m・全頭NPC ×3レース集計） —')
     for (const n of room.npcs) if (n.styleKey === 'oikomi') gains.push(rankAtLate.indexOf(n.nickname) - finalRank.indexOf(n.nickname));
   }
   const avg = gains.length ? gains.reduce((s, v) => s + v, 0) / gains.length : 0;
-  ok(gains.length >= 3 && avg > 0, `追込が直線で順位を上げる (2000m, n=${gains.length}, 平均 ${avg.toFixed(1)} 位ゲイン)`);
+  ok(gains.length >= 10 && avg > 0, `追込が直線で順位を上げる (2000m, n=${gains.length}, 平均 ${avg.toFixed(1)} 位ゲイン)`);
 }
 
 console.log('— NPCレース（距離マトリクス 1200/1600/2000/2400m） —');
@@ -160,7 +166,7 @@ console.log('— NPCレース（距離マトリクス 1200/1600/2000/2400m） �
 console.log('— 距離適性・賞金（カタログ） —');
 {
   ok(CAT.DISTANCES.join(',') === '1200,1600,2000,2400', '距離は 1200/1600/2000/2400 の4種');
-  ok(CAT.HORSES.every(h => Array.isArray(h.apt) && h.apt.length === 4), '全50頭の距離適性が4区分（短/マイル/中/長）');
+  ok(CAT.HORSES.every(h => Array.isArray(h.apt) && h.apt.length === 4), '全54頭の距離適性が4区分（短/マイル/中/長）');
   const p = [1200, 1600, 2000, 2400].map(d => CAT.prizeForRank(1, 'normal', d));
   ok(p.join(',') === '800,1100,1500,2000', `1着賞金は距離順に増える (${p.join('/')}G)`);
   ok(CAT.RACE_INFO[2400].category === '長距離' && CAT.RACE_INFO[1200].category === '短距離', 'レース名カテゴリ: 1200=短距離 / 2400=長距離');
