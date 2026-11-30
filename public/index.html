@@ -355,6 +355,7 @@
     <div id="pkBars" style="margin-top:6px"></div>
     <div id="pkInfo" style="font-size:13px;margin-top:6px"></div>
     <button id="pkUnlock" class="hidden" style="width:100%"></button>
+    <button id="pkTrain" class="hidden" style="width:100%;margin-top:6px"></button>
   </div>
   <div class="filterAxis" id="pkAxis"></div>
   <div class="filterVals" id="pkVals"></div>
@@ -524,7 +525,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase37';
+const CLIENT_BUILD = 'phase38';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -1004,13 +1005,26 @@ function renderPicker() {
   const goingMark = (h.heavy || 1) >= 1.04 ? '重馬場◎' : (h.heavy || 1) >= 1.01 ? '重馬場○' : (h.heavy || 1) <= 0.97 ? '重馬場×' : '馬場ふつう';
   $('pkInfo').innerHTML =
     `${h.trait || ''}<br>${STYLE_TEXT[h.style] || ''}（レーティング ${h.rating}）<br>距離適性: ${aptMarks} ・ ${goingMark}` +
-    (unlocked ? '' : '<br><span class="lockTag">🔒 未解放 — 解放すると乗れるようになります</span>');
+    (unlocked ? `<br>🏋️ 調教Lv ${trainLvOf(h.id)} / ${TRAIN_MAX_LV}（速度+${(TRAIN_SPD_PER_LV * trainLvOf(h.id) * 100).toFixed(1)}%・スタミナ消費-${(TRAIN_STAM_PER_LV * trainLvOf(h.id) * 100).toFixed(0)}%）` : '<br><span class="lockTag">🔒 未解放 — 解放すると乗れるようになります</span>');
   const ub = $('pkUnlock');
   if (unlocked) { ub.classList.add('hidden'); }
   else {
     ub.classList.remove('hidden');
     ub.textContent = profile.balance >= h.price ? `${h.price.toLocaleString()}G で解放する` : `解放には ${h.price.toLocaleString()}G（所持金不足）`;
     ub.disabled = profile.balance < h.price;
+  }
+  // 調教ボタン（フェーズ38）: 解放済みの馬だけ。最大到達・残高不足では押せない
+  const tb = $('pkTrain');
+  if (!unlocked) { tb.classList.add('hidden'); }
+  else {
+    const lv = trainLvOf(h.id);
+    tb.classList.remove('hidden');
+    if (lv >= TRAIN_MAX_LV) { tb.textContent = `🏋️ 調教Lv ${lv}（MAX）`; tb.disabled = true; }
+    else {
+      const cost = TRAIN_COST(lv);
+      tb.textContent = profile.balance >= cost ? `🏋️ 調教する Lv${lv} → ${lv + 1}（${cost.toLocaleString()}G）` : `🏋️ 調教には ${cost.toLocaleString()}G（所持金不足）`;
+      tb.disabled = profile.balance < cost;
+    }
   }
   // フィルター
   $('pkAxis').innerHTML = FILTER_AXES.map(([k, nm]) =>
@@ -1028,6 +1042,7 @@ function renderPicker() {
       <div class="hn">${un ? '' : '🔒 '}${x.name}</div>
       <div class="dim"><span class="chip style">${x.style}</span><span class="chip">${aptLabelOf(x)}</span></div>
       <div class="dim">評価 ${x.rating}</div>
+      ${un && trainLvOf(x.id) > 0 ? `<div class="dim">🏋️ 調教Lv${trainLvOf(x.id)}</div>` : ''}
       ${un ? '<span class="ownBadge">✓ 解放済み</span>' : `<span class="priceBadge">🔒 ${x.price.toLocaleString()}G で解放</span>`}
     </div>`;
   }).join('');
@@ -1058,6 +1073,16 @@ $('pkUnlock').onclick = async () => {
   renderPicker();
   updatePreviewHorse();
   if (pickerCtx === 'lobby') send({ type: 'selectHorse', horseId: h.id });
+};
+$('pkTrain').onclick = async () => {
+  const h = horses.find(x => x.id === selectedHorseId);
+  if (!h) return;
+  const r = await fetch('/api/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, horseId: h.id }) });
+  const j = await r.json();
+  if (!r.ok) { $('homeErr').textContent = j.error || '調教に失敗しました'; return; }
+  if (profile) { profile.balance = j.balance; profile.training = j.training; }
+  refreshWallet();
+  renderPicker();
 };
 
 /* ---------- プレビュー（小さな3Dビューア、選択馬が騎手つきで回転） ---------- */
@@ -2784,14 +2809,15 @@ let replayMode = false, replayT = 0, replaySpeed = 1, replayLast = 0;
 const PHOTO_GAP_SEC = 0.17;
 /* 閾値の変遷: フェーズ28では 0.12秒（全頭NPCシミュレーション480レースの
    着差分布で 19.0%、約5レースに1回）だった。フェーズ36でユーザー指定により
-   0.4秒へ緩和。実測頻度は、全頭NPC 480レース×2シード（距離・馬場ランダム、
-   tmp/measure-gap-dist.js）で 57.3% / 56.9%（中央値 0.327秒）＝ 約57%。
-   馬身換算では約2.7馬身以内。
-   写真判定（0.17秒）との関係: 僅差リプレイは写真判定より広い「接戦」全般を
+   0.4秒へ緩和（実測 約57%）。フェーズ38でユーザー指定により 0.2秒へ変更。
+   実測頻度は、全頭NPC 480レース×2シード（距離・馬場ランダム、
+   tmp/measure-gap-dist.js、フェーズ38のNPC調整込みの実エンジン）で
+   27.9% / 29.0%（中央値 0.402 / 0.375秒）＝ 約28%（約3割）。馬身換算では約1.3馬身以内。
+   写真判定（0.17秒）との関係: 僅差リプレイは写真判定より少し広い「接戦」を
    対象にする。ただしリプレイ内の写真判定の絵は、写真判定の条件
    （着差 < PHOTO_GAP_SEC）を満たす場合にだけ繋ぐ（closeFinishOf の photo
    フラグ）。満たさない僅差はフリーズ表示で締める。 */
-const CLOSE_GAP_SEC = 0.4;
+const CLOSE_GAP_SEC = 0.2;
 const CLOSE_START_REMAIN_M = 350; // 僅差リプレイの開始位置: 勝ち馬の残り距離がこの値になった地点から（フェーズ35。従来はゴール14秒前≒残り約240m）
 let closeInfo = null;      // { gap, term, first, second }（standings の1・2着。time はサーバー確定時刻）
 let closeMode = false;     // 僅差リプレイ再生中
@@ -2820,6 +2846,16 @@ const PACE = {
   pushS: { mul: 1.075, stam: -1.3 },
   pushL: { mul: 1.19,  stam: -3.0 },
 };
+/* 調教（フェーズ38）: サーバー server.js の TRAIN_* と同値にすること。
+   レベルは profile.training[horseId]（サーバー保存）。効果は本人がその馬で
+   出走する時だけ自馬物理に効く（基礎速度 +0.07%/Lv、スタミナ消費 −1%/Lv）。 */
+const TRAIN_MAX_LV = 10;
+const TRAIN_COST = lv => 500 * (lv + 1);
+const TRAIN_SPD_PER_LV = 0.0007;
+const TRAIN_STAM_PER_LV = 0.01;
+const trainLvOf = id => (profile && profile.training && profile.training[id]) || 0;
+const trainSpdMul = id => 1 + TRAIN_SPD_PER_LV * trainLvOf(id);
+const trainStamMul = id => 1 - TRAIN_STAM_PER_LV * trainLvOf(id);
 const STYLE_PROFILE = {
   nige:   { early: 1.030, mid: 1.004, kick: 1.004, kickFrom: 330 }, // kick はフェーズ26で 0.986→1.004: 末脚の伸びは無いが中盤の速さは維持（下記 server.js と同値）
   senko:  { early: 1.014, mid: 1.006, kick: 1.010, kickFrom: 430 },
@@ -3784,7 +3820,7 @@ function stepPhysics(dt, now) {
   const going = GOING_CLIENT[raceGoing.id] || GOING_CLIENT.ryo;
   const heavyMe = (prof && prof.heavy) || 1;
   const heavySpdMe = raceGoing.id === 'ryo' ? 1 : (1 + (heavyMe - 1) * (raceGoing.id === 'ju' ? 1 : 0.55));
-  const base = (prof.base || (14.226 + 0.0289 * (prof.rating || 90))) * SPEED_MULT; // 名簿の基礎スピード（1人用 DEFS と同一値）×底上げ倍率
+  const base = (prof.base || (14.226 + 0.0289 * (prof.rating || 90))) * SPEED_MULT * trainSpdMul(prof.id); // 名簿の基礎スピード（1人用 DEFS と同一値）×底上げ倍率×調教（フェーズ38）
   let target = base * (1 + ((prof.rating || 90) - 90) * 0.0011) * myDayForm * myAptMul() * PACE[paceKey].mul
     * raceShapeMod(myDist, myStyleKey);
   const tired = stamina < 35 ? 0.80 + 0.20 * (stamina / 35) : 1;
@@ -3809,6 +3845,7 @@ function stepPhysics(dt, now) {
   let drain = PACE[paceKey].stam * SPEED_MULT; // 毎秒消費×倍率＝距離あたりの消費を従来と同一に保つ（フェーズ18）
   if (drain < 0 && slipActive) drain *= (myStyleKey === 'senko' ? 0.32 : 0.45);
   if (drain < 0) {
+    drain *= trainStamMul(prof.id); // 調教: スタミナ消費 −1%/Lv（フェーズ38）
     drain *= going.drain;
     if (raceGoing.id !== 'ryo') drain *= (1 + (1 - heavyMe) * (raceGoing.id === 'ju' ? 1.1 : 0.55));
   }
@@ -4928,7 +4965,7 @@ function predictPaceRunout(pace) {
   const going = GOING_CLIENT[raceGoing.id] || GOING_CLIENT.ryo;
   const heavyMe = (prof && prof.heavy) || 1;
   const heavySpdMe = raceGoing.id === 'ryo' ? 1 : (1 + (heavyMe - 1) * (raceGoing.id === 'ju' ? 1 : 0.55));
-  const base = (prof.base || (14.226 + 0.0289 * (prof.rating || 90))) * SPEED_MULT;
+  const base = (prof.base || (14.226 + 0.0289 * (prof.rating || 90))) * SPEED_MULT * trainSpdMul(prof.id);
   let d = myDist, sp = mySpeed, st = stamina, t = 0;
   const dt = 0.2;
   while (d < RACE_DIST && t < 400) {
@@ -4943,6 +4980,7 @@ function predictPaceRunout(pace) {
     let drain = PACE[pace].stam * SPEED_MULT;
     if (drain < 0 && slipActive) drain *= (myStyleKey === 'senko' ? 0.32 : 0.45);
     if (drain < 0) {
+      drain *= trainStamMul(prof.id);
       drain *= going.drain;
       if (raceGoing.id !== 'ryo') drain *= (1 + (1 - heavyMe) * (raceGoing.id === 'ju' ? 1.1 : 0.55));
     }
