@@ -1675,6 +1675,26 @@ function oddsForBet(type, picks, fieldNames) {
   }
   return null;
 }
+/* 部屋賭け用（フェーズ40）: 出走表に同名馬が重複しうる（複数人が同じ馬に
+   乗れる）ため、名前ではなく出走表のインデックスでオッズを引く版。
+   field は馬オブジェクトの配列（重複可）。 */
+function oddsForBetIdx(type, pickIdxs, field) {
+  if (!BET_PICK_COUNT[type] || !Array.isArray(pickIdxs) || pickIdxs.length !== BET_PICK_COUNT[type]) return null;
+  if (new Set(pickIdxs).size !== pickIdxs.length) return null;
+  if (!Array.isArray(field) || field.length !== FIELD_SIZE || field.some(h => !h)) return null;
+  if (pickIdxs.some(i => !Number.isInteger(i) || i < 0 || i >= field.length)) return null;
+  const t = computeOdds(field);
+  const [a, b, c] = pickIdxs;
+  switch (type) {
+    case 'win': return t.win[a];
+    case 'place': return t.place[a];
+    case 'wide': return t.wide.get([a, b].sort((x, y) => x - y).join('-')) != null ? t.wide.get([a, b].sort((x, y) => x - y).join('-')) : 999.0;
+    case 'quinella': return t.quinella.get([a, b].sort((x, y) => x - y).join('-')) != null ? t.quinella.get([a, b].sort((x, y) => x - y).join('-')) : 999.0;
+    case 'trio': return t.trio.get([a, b, c].sort((x, y) => x - y).join('-')) != null ? t.trio.get([a, b, c].sort((x, y) => x - y).join('-')) : 999.0;
+    case 'trifecta': return t.trifecta.get([a, b, c].join('-')) != null ? t.trifecta.get([a, b, c].join('-')) : 999.0;
+  }
+  return null;
+}
 function betWon(type, picks, order) {
   const top2 = order.slice(0, 2), top3 = order.slice(0, 3);
   switch (type) {
@@ -1693,5 +1713,5 @@ module.exports = {
   RACE_INFO, DISTANCES, G1_PRIZE_MULT, G1_PAYOUT_MULT, rollGrade,
   DIST_PRIZE_MULT, prizeForRank, GOING_LIST, rollGoing,
   MISSIONS, RELIEF_THRESHOLD, RELIEF_AMOUNT, AI_JOCKEYS, SEASON_RACES,
-  BET_PICK_COUNT, BET_TYPES, computeOdds, oddsForBet, betWon, mulberry32,
+  BET_PICK_COUNT, BET_TYPES, computeOdds, oddsForBet, oddsForBetIdx, betWon, mulberry32,
 };
