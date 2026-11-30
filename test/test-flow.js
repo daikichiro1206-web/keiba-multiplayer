@@ -149,13 +149,75 @@ async function main() {
     ok(unlockPoor.status === 400, '解放API: 所持金不足（4000Gの馬）を拒否');
     const catRes = await fetch(BASE + '/api/horses');
     const catJ = await catRes.json();
-    ok(Array.isArray(catJ) && catJ.length === 50, '名簿: 実在50頭');
+    ok(Array.isArray(catJ) && catJ.length === 54, '名簿: 実在54頭（フェーズ38でトップ馬4頭を追加）');
     ok(catJ.some(h => h.id === 'croix' && h.name === 'クロワデュノール'), '名簿: 推し馬クロワデュノールがいる');
+    ok(catJ.filter(h => h.rating >= 97).length === 4, '名簿: レーティング97〜98のトップ馬が4頭（フェーズ38）');
+    ok(['frankel', 'flightline'].every(id => catJ.some(h => h.id === id && h.rating === 98)), '名簿: フランケル/フライトラインは98');
+    ok(['romanticwarrior', 'justaway'].every(id => catJ.some(h => h.id === id && h.rating === 97)), '名簿: ロマンチックウォリアー/ジャスタウェイは97');
+    ok(Math.max(...catJ.map(h => h.price)) === 6000, '名簿: 解放価格の最上位は6000G（98の2頭）');
     ok(catJ.filter(h => h.price === 0).length === 8, '名簿: 初期解放は8頭（0G、フェーズ22）');
     ok(['nige', 'senko', 'sashi', 'oikomi'].every(k => catJ.some(h => h.price === 0 && h.styleKey === k)), '名簿: 初期解放は全脚質をカバー');
     ok(catJ.filter(h => h.price === 0 && h.rating >= 90).length >= 4, '名簿: 初期解放にレーティング90以上が4頭以上');
     const unlockDup = await fetch(BASE + '/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: a.token, horseId: a.profile.unlocked[0] }) });
     ok(unlockDup.status === 400, '解放API: 解放済みの二重解放を拒否');
+
+    console.log('— ワンタイム付与（フェーズ38: grant-20261130） —');
+    // 対象プレイヤー「あああ」は登録/ログイン時に一度だけ +100,000G。
+    // テスト環境は新規データなので、登録時点（初期10,000G＋付与）で検証する
+    const grant1 = await auth('あああ', 'pass-grant');
+    ok(grant1.profile.balance === 110000, `付与: 対象プレイヤーは初回に+100,000G（残高 ${grant1.profile.balance}G）`);
+    const grant2 = await auth('あああ', 'pass-grant');
+    ok(grant2.profile.balance === 110000, '付与: 再ログインしても二重付与されない');
+    const grantWs = await connect(grant1.token);
+    const grantWelcome = await grantWs.waitFor('welcome');
+    ok(grantWelcome.profile.balance === 110000, '付与: WS接続（hello）でも二重付与されず残高表示に反映');
+    grantWs.ws.close();
+    const grantOther = await auth('対象外' + stamp, 'pass-other');
+    ok(grantOther.profile.balance === 10000, '付与: 対象外プレイヤーには付与されない');
+
+    console.log('— 調教（フェーズ38） —');
+    const train = (token, horseId) => fetch(BASE + '/api/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, horseId }) });
+    const tr1 = await train(grant1.token, 'sodashi'); // ソダシは初期解放（スターター）
+    const tr1j = await tr1.json();
+    ok(tr1.status === 200 && tr1j.lv === 1 && tr1j.cost === 500 && tr1j.balance === 109500, `調教: Lv0→1 は500G（残高 ${tr1j.balance}G）`);
+    const grant3 = await auth('あああ', 'pass-grant');
+    ok(grant3.profile.training && grant3.profile.training.sodashi === 1, '調教: 再ログイン後もレベルが保持される（サーバー保存）');
+    const trLocked = await train(grant1.token, 'deep');
+    ok(trLocked.status === 400, '調教: 未解放の馬は調教できない');
+    const trBad = await train(grant1.token, 'no-such-horse');
+    ok(trBad.status === 400, '調教: 存在しない馬を拒否');
+    // 上限到達: ソダシを Lv1→10 まで上げる（費用 1000+1500+...+5000 = 27,000G）
+    let trLast = null;
+    for (let i = 0; i < 9; i++) { const r = await train(grant1.token, 'sodashi'); trLast = { status: r.status, j: await r.json() }; }
+    ok(trLast.status === 200 && trLast.j.lv === 10 && trLast.j.balance === 109500 - 27000, `調教: Lv10到達（残高 ${trLast.j.balance}G）`);
+    const trOver = await train(grant1.token, 'sodashi');
+    ok(trOver.status === 400, '調教: 上限（Lv10）到達後の追加調教を拒否');
+    // 残高不足の拒否: 新規プレイヤー（10,000G）が Lv6（3,000G）に届かないことを確認
+    const poor = await auth('調教貧乏' + stamp, 'pass-poor');
+    let poorLast = null;
+    for (let i = 0; i < 5; i++) { const r = await train(poor.token, 'vodka'); poorLast = { status: r.status, j: await r.json() }; }
+    ok(poorLast.status === 200 && poorLast.j.lv === 5 && poorLast.j.balance === 2500, '調教: Lv5まで購入できる（費用は逓増 500〜2,500G）');
+    const poorOver = await train(poor.token, 'vodka');
+    ok(poorOver.status === 400, '調教: 残高不足（次Lv 3,000G > 残高 2,500G）を拒否');
+    // 実効性能: クライアントの調教倍率（実ファイルから抽出）が Lv10 で
+    // 速度 +0.7% / スタミナ消費 −10% になり、その最大強化でも持続ピーク速度が
+    // サーバーの速度上限（24m/s）に収まる（＝正規の調教で検証に弾かれない）
+    const htmlSrcT = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const grabT = re => { const m = htmlSrcT.match(re); if (!m) throw new Error('抽出失敗: ' + re); return m[0]; };
+    const trainFns = new Function('profile',
+      grabT(/const TRAIN_SPD_PER_LV = [0-9.]+;/) + '\n'
+      + grabT(/const TRAIN_STAM_PER_LV = [0-9.]+;/) + '\n'
+      + grabT(/const trainLvOf = [^;]+;/) + '\n'
+      + grabT(/const trainSpdMul = [^;]+;/) + '\n'
+      + grabT(/const trainStamMul = [^;]+;/) + '\n'
+      + 'return { trainSpdMul, trainStamMul };')({ training: { sodashi: 10 } });
+    ok(Math.abs(trainFns.trainSpdMul('sodashi') - 1.007) < 1e-9, '調教効果: Lv10で基礎速度 +0.7%');
+    ok(Math.abs(trainFns.trainStamMul('sodashi') - 0.9) < 1e-9, '調教効果: Lv10でスタミナ消費 −10%');
+    ok(htmlSrcT.includes('trainSpdMul(prof.id)') && htmlSrcT.includes('trainStamMul(prof.id)'), '調教効果: 自馬物理（stepPhysics/予測）に調教倍率が組み込まれている');
+    const maxBase = Math.max(...catJ.map(h => h.base)), maxRating = Math.max(...catJ.map(h => h.rating));
+    const peakTrained = maxBase * (1 + (maxRating - 90) * 0.0011) * trainFns.trainSpdMul('sodashi') * 1.19 * 1.05;
+    ok(peakTrained < 24, `調教効果: Lv10最大強化でも持続ピーク ${peakTrained.toFixed(2)}m/s < サーバー上限24m/s（正規の調教で弾かれない）`);
+    ok(htmlSrcT.includes('Math.min(target, 24.0 * SPEED_MULT)'), '調教効果: クライアントの目標速度上限24.0は不変');
 
     const ca = await connect(a.token);
     const cb = await connect(b.token);
@@ -288,18 +350,19 @@ async function main() {
     const mkStandings = (t1, t2) => [
       { nickname: 'X', horseName: '馬X', time: t1 }, { nickname: 'Y', horseName: '馬Y', time: t2 },
     ];
-    // フェーズ36: 閾値はユーザー指定で 0.12秒 → 0.4秒 に緩和
+    // フェーズ38: 閾値はユーザー指定で 0.4秒 → 0.2秒 に変更（実測頻度 約28%）
     ok(closeFinishOf(mkStandings(100, 100.12)) !== null, '僅差判定: 着差0.12秒は発動');
-    ok(closeFinishOf(mkStandings(100, 100.4)) !== null, '僅差判定: 着差0.40秒は発動（新閾値）');
-    ok(closeFinishOf(mkStandings(100, 100.41)) === null, '僅差判定: 着差0.41秒は発動しない');
+    ok(closeFinishOf(mkStandings(100, 100.2)) !== null, '僅差判定: 着差0.20秒は発動（新閾値）');
+    ok(closeFinishOf(mkStandings(100, 100.21)) === null, '僅差判定: 着差0.21秒は発動しない');
     ok(closeFinishOf(mkStandings(100, null)) === null, '僅差判定: 2着が未完走(time=null)は発動しない');
     // 写真判定フラグ: 写真判定の絵は着差 < 0.17秒（PHOTO_GAP_SEC）の場合だけ
     const ciPhoto = closeFinishOf(mkStandings(100, 100.1));
     ok(ciPhoto && ciPhoto.photo === true, '僅差判定: 着差0.10秒は写真判定フラグON');
     const ciEdge = closeFinishOf(mkStandings(100, 100.17));
     ok(ciEdge && ciEdge.photo === false, '僅差判定: 着差0.17秒は写真判定フラグOFF（< 0.17 が条件）');
-    const ciWide = closeFinishOf(mkStandings(100, 100.3));
-    ok(ciWide && ciWide.photo === false, '僅差判定: 着差0.30秒は発動するが写真判定フラグOFF（絵は出さない）');
+    const ciWide = closeFinishOf(mkStandings(100, 100.19));
+    ok(ciWide && ciWide.photo === false, '僅差判定: 着差0.19秒は発動するが写真判定フラグOFF（絵は出さない）');
+    ok(closeFinishOf(mkStandings(100, 100.3)) === null, '僅差判定: 着差0.30秒は新閾値では発動しない');
 
     // 部屋レースで僅差を決定的に作る: 両者をゴール手前1190mまで進め、
     // 最後の pos を同タイミングで送って 1・2着の着差を ≈0 にする。
@@ -328,7 +391,7 @@ async function main() {
     ]);
     ok(!rcA.standings[0].npc && !rcA.standings[1].npc, '部屋僅差: 1・2着は両プレイヤー');
     const closeGap = rcA.standings[1].time - rcA.standings[0].time;
-    ok(closeGap <= 0.4, `部屋僅差: 1-2着の着差 ${closeGap.toFixed(3)}秒 ≤ 0.4秒（フェーズ36の閾値）`);
+    ok(closeGap <= 0.2, `部屋僅差: 1-2着の着差 ${closeGap.toFixed(3)}秒 ≤ 0.2秒（フェーズ38の閾値）`);
     const sig = r => r.standings.map(s => s.nickname + ':' + s.time).join('|');
     ok(sig(rcA) === sig(rcB), '部屋僅差: 両クライアントの着順・タイムが完全一致（サーバー確定値）');
     const ciA = closeFinishOf(rcA.standings), ciB = closeFinishOf(rcB.standings);
@@ -431,7 +494,7 @@ async function main() {
     ok(reliefNg.status === 400, '破産救済: 残高100G以上では拒否');
 
     const wf = await api('/api/watch/field', { token: a.token, distance: 1600 });
-    ok(Array.isArray(wf.j.field) && wf.j.field.length === 18 && new Set(wf.j.field).size === 18, '観戦: 出走表は50頭から18頭');
+    ok(Array.isArray(wf.j.field) && wf.j.field.length === 18 && new Set(wf.j.field).size === 18, '観戦: 出走表は54頭から18頭');
     ok(wf.j.form && Object.keys(wf.j.form).length === 18, '観戦: 調子(form)が18頭分ある');
 
     const badStake = await api('/api/bet', { token: a.token, type: 'win', picks: [wf.j.field[0]], stake: 130, field: wf.j.field, grade: wf.j.grade });
