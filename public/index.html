@@ -606,7 +606,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase41';
+const CLIENT_BUILD = 'phase42';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -4271,12 +4271,23 @@ function stepPhysics(dt, now) {
          一番速く届いた便が最も真値に近い、というネットコードの定石）
      3. 描画は「推定サーバー現在時刻 − INTERP_DELAY_SEC」の位置を、
         その時刻を挟む2つのスナップショットから線形補間して決める
+        （フェーズ42: INTERP_DELAY_SEC = 0 とし、現在時刻を速度外挿で読む）
    描画位置はスナップショット列と推定時刻だけで決まるため、受信タイミング
    の揺れはオフセット推定の誤差（通常は数十ms＝距離で数十cm）までしか
    効かない。外挿は最新スナップショットより先を読む場合だけ（最大0.3秒）。
    この一連の関数は DOM に触らない純粋ロジックで、テストから抽出して
    「2クライアントが同じサーバー時刻で参照する位置の一致」を数値検証する。 */
-const INTERP_DELAY_SEC = 0.15; // 共通の描画遅延（秒）: 全員が同じ過去時刻を描く
+const INTERP_DELAY_SEC = 0; // フェーズ42: 遅延ゼロ。全員が「推定サーバー現在時刻」を描く
+/* フェーズ42で描画遅延を廃止した理由: 0.15秒遅延は 17m/s では約2.6m
+   （≒1馬身）に相当し、自馬だけ即時描画されるため、ゴール付近では
+   「画面では1馬身勝っているのに公式では0.1秒差で負け」が構造的に
+   起きていた。参照時刻を推定サーバー現在時刻まで進め、スナップショット
+   がまだ届いていない分は sampleSnapshots の速度外挿（最大0.3秒）で読む。
+   全クライアントが同じスナップショット列を同じ規則で読む点は従来
+   どおりで、クエリ時刻の推定差が描画差になる度合いも補間時と同等
+   （速度×時刻差）ため、画面間差は悪化しない。残る見かけの遅れは
+   時刻推定に内在する片道最小遅延ぶんのみで、公式時刻の補間（サーバー
+   側フェーズ42）と誤差の上限が揃う。 */
 const SNAP_RT_SPAN = 2.5;      // スナップショットを保持する rt の幅（秒）
 let snapBuf = [];              // [{ rt, pos: Map(nickname -> {d, l, s}) }]
 let rtOffSamples = [];         // [{ p, off }] off = 受信ローカル秒 − rt
@@ -4411,9 +4422,10 @@ function applyState(list, rt) {
    INTERP_DELAY_SEC）で全頭ぶんの補間位置を計算し、ここではそれを
    smoothDist/smoothLane へそのまま載せる（描画・反則判定・リプレイ記録は
    従来どおり smooth 系を読む）。全クライアントが同じスナップショット列を
-   同じ規則で補間するので、見え方が揃う。代償として他馬は一律
-   INTERP_DELAY_SEC（0.15秒）だけ過去を描くが、これは全員共通で相対的な
-   隊列・着差の見え方は変わらない。自馬は従来どおり即時描画（対象外）。
+   同じ規則で補間するので、見え方が揃う。フェーズ37〜41は一律0.15秒だけ
+   過去を描いていたが、自馬だけ即時描画のためゴール付近で「見かけの
+   リード」が生じ、フェーズ42で INTERP_DELAY_SEC = 0（現在時刻を外挿で
+   読む）に変更した。自馬は従来どおり即時描画（対象外）。
    スナップショットがまだ無い場合（発走直後・旧サーバー）だけ旧来の
    外挿平滑にフォールバックする。 */
 let frameSnapPos = null; // このフレームの補間結果（Map）。raceLoop で計算
@@ -4514,7 +4526,11 @@ function raceLoop(now) {
     sendAcc += rawDt;
     if (sendAcc >= 0.05) {
       sendAcc = 0;
-      send({ type: 'pos', dist: Math.min(myDist, RACE_DIST), lane: latToLane(myLat), pace: paceKey, whip: now < whipUntil, fouls: foulCount });
+      // フェーズ42: dist はクランプせず生の myDist を送る。サーバーは受理
+      // 距離を仮想距離 distV で追跡し、前後2点からゴール跨ぎ時刻を補間
+      // するため、ゴール後の超過ぶんが補間の終端として必要になる。
+      // （サーバー側の受理上限・member.dist のクランプは従来どおり）
+      send({ type: 'pos', dist: myDist, lane: latToLane(myLat), pace: paceKey, whip: now < whipUntil, fouls: foulCount });
       // 申告履歴（フェーズ37: サーバー受理位置との乖離測定に使う）
       myReports.push({ p: now / 1000, d: Math.min(myDist, RACE_DIST) });
       while (myReports.length && myReports[0].p < now / 1000 - 4) myReports.shift();
@@ -4552,6 +4568,12 @@ function raceLoop(now) {
   if (!myFinished && myDist >= RACE_DIST) {
     myFinished = true;
     sfx('goal');
+    // フェーズ42 (d): 跨いだ瞬間に pos を即時送信し、サーバーの補間区間を
+    // 最短にする（通常の50ms周期を待つと、その分だけ補間の終端が粗くなる）
+    if (!watchMode) {
+      send({ type: 'pos', dist: myDist, lane: latToLane(myLat), pace: paceKey, whip: now < whipUntil, fouls: foulCount });
+      sendAcc = 0;
+    }
   }
   renderer.render(scene, camera);
 }
