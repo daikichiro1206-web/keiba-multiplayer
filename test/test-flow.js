@@ -116,7 +116,7 @@ async function main() {
   try {
     await wait(1200);
 
-    console.log('— ヘルスチェック / 解放API —');
+    console.log('— ヘルスチェック / ガチャAPI —');
     const health = await fetch(BASE + '/health');
     const hj = await health.json();
     ok(health.status === 200 && hj.ok === true, 'GET /health が200で応答');
@@ -126,10 +126,16 @@ async function main() {
     ok(oldLow.profile.balance === 10000, '移行: 旧プレイヤー（777G）は10,000Gへ底上げ');
     const oldHigh = await auth(oldHighName, 'pass-old');
     ok(oldHigh.profile.balance === 12345, '移行: 旧プレイヤー（12,345G）は不変');
-    const buyOld = await fetch(BASE + '/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: oldLow.token, horseId: 'equinox' }) });
-    ok(buyOld.status === 200, '移行: 底上げ後に解放購入できる');
+    // フェーズ39: 馬の入手はガチャ（1回1,000G）。5回引いて5,000G消費する
+    let migGachaOk = true;
+    for (let i = 0; i < 5; i++) {
+      const g = await fetch(BASE + '/api/gacha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: oldLow.token }) });
+      if (g.status !== 200) migGachaOk = false;
+    }
+    ok(migGachaOk, '移行: 底上げ後にガチャを引ける');
     const oldLow2 = await auth(oldLowName, 'pass-old');
     ok(oldLow2.profile.balance === 5000, '移行: 底上げは一度きり（消費後の再ログインで戻らない）');
+    ok(oldLow2.profile.unlocked.length === 13 && ['sodashi', 'mcqueen', 'vodka', 'duramente'].every(id => oldLow2.profile.unlocked.includes(id)), '移行: 旧所持馬は保持され、ガチャで増える（移行で失わない）');
 
     console.log('— マルチプレイ フロー —');
     const stamp = Date.now() % 100000;
@@ -140,13 +146,21 @@ async function main() {
     const bad = await fetch(BASE + '/api/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nickname: 'テストA' + stamp, password: 'wrong' }) });
     ok(bad.status === 401, 'ログイン: 合言葉違いを拒否');
 
-    // 初期1万Gでは最上位（5000G）も買える。2頭買って残高0にし、所持金不足の拒否を確認する
-    const buyEq = await fetch(BASE + '/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: a.token, horseId: 'equinox' }) });
-    ok(buyEq.status === 200, '解放API: 5000Gの馬を初期所持金で解放できる');
-    const buyAl = await fetch(BASE + '/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: a.token, horseId: 'almond' }) });
-    ok(buyAl.status === 200, '解放API: 2頭目の5000Gも解放できる（残高0）');
-    const unlockPoor = await fetch(BASE + '/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: a.token, horseId: 'contrail' }) });
-    ok(unlockPoor.status === 400, '解放API: 所持金不足（4000Gの馬）を拒否');
+    // ガチャ（フェーズ39）: 1回1,000G、未所持だけから抽選（重複なし）
+    const gacha = token => fetch(BASE + '/api/gacha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
+    const g1 = await gacha(a.token); const g1j = await g1.json();
+    ok(g1.status === 200 && g1j.balance === 9000 && g1j.profile.unlocked.length === 9, `ガチャ: 1回1,000Gで未所持が1頭増える（残高 ${g1j.balance}G）`);
+    ok(!a.profile.unlocked.includes(g1j.horse.id), 'ガチャ: 所持済みは排出されない');
+    const g2 = await gacha(a.token); const g2j = await g2.json();
+    ok(g2.status === 200 && g2j.horse.id !== g1j.horse.id && g2j.balance === 8000 && g2j.profile.unlocked.length === 10, 'ガチャ: 重複なし（2回目は別の馬・残高8,000G）');
+    a.profile = g2j.profile;
+    // 残高不足の拒否: 専用プレイヤーが10回引いて残高0にし、11回目を拒否される
+    const gp = await auth('ガチャ貧乏' + stamp, 'pass-gp');
+    let gpLast = null;
+    for (let i = 0; i < 10; i++) { const r = await gacha(gp.token); gpLast = { status: r.status, j: await r.json() }; }
+    ok(gpLast.status === 200 && gpLast.j.balance === 0 && gpLast.j.profile.unlocked.length === 18, 'ガチャ: 10回で残高0・所持18頭（重複なし）');
+    const gpPoor = await gacha(gp.token);
+    ok(gpPoor.status === 400, 'ガチャ: 残高不足（1,000G未満）では引けない');
     const catRes = await fetch(BASE + '/api/horses');
     const catJ = await catRes.json();
     ok(Array.isArray(catJ) && catJ.length === 54, '名簿: 実在54頭（フェーズ38でトップ馬4頭を追加）');
@@ -154,12 +168,23 @@ async function main() {
     ok(catJ.filter(h => h.rating >= 97).length === 4, '名簿: レーティング97〜98のトップ馬が4頭（フェーズ38）');
     ok(['frankel', 'flightline'].every(id => catJ.some(h => h.id === id && h.rating === 98)), '名簿: フランケル/フライトラインは98');
     ok(['romanticwarrior', 'justaway'].every(id => catJ.some(h => h.id === id && h.rating === 97)), '名簿: ロマンチックウォリアー/ジャスタウェイは97');
-    ok(Math.max(...catJ.map(h => h.price)) === 6000, '名簿: 解放価格の最上位は6000G（98の2頭）');
-    ok(catJ.filter(h => h.price === 0).length === 8, '名簿: 初期解放は8頭（0G、フェーズ22）');
-    ok(['nige', 'senko', 'sashi', 'oikomi'].every(k => catJ.some(h => h.price === 0 && h.styleKey === k)), '名簿: 初期解放は全脚質をカバー');
-    ok(catJ.filter(h => h.price === 0 && h.rating >= 90).length >= 4, '名簿: 初期解放にレーティング90以上が4頭以上');
-    const unlockDup = await fetch(BASE + '/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: a.token, horseId: a.profile.unlocked[0] }) });
-    ok(unlockDup.status === 400, '解放API: 解放済みの二重解放を拒否');
+    ok(Math.max(...catJ.map(h => h.price)) === 6000, '名簿: 旧価格帯（ガチャの格付け）の最上位は6000G（98の2頭）');
+    ok(catJ.filter(h => h.price === 0).length === 8, '名簿: 初期所持は8頭（0G、フェーズ22）');
+    ok(['nige', 'senko', 'sashi', 'oikomi'].every(k => catJ.some(h => h.price === 0 && h.styleKey === k)), '名簿: 初期所持は全脚質をカバー');
+    ok(catJ.filter(h => h.price === 0 && h.rating >= 90).length >= 4, '名簿: 初期所持にレーティング90以上が4頭以上');
+
+    console.log('— お気に入り（フェーズ39） —');
+    const fav = (token, horseId) => fetch(BASE + '/api/favorite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, horseId }) });
+    const favId = a.profile.unlocked[0];
+    const f1 = await fav(a.token, favId); const f1j = await f1.json();
+    ok(f1.status === 200 && f1j.favorite === true && f1j.favorites.includes(favId), 'お気に入り: 所持馬に★を付けられる');
+    const aRe = await auth('テストA' + stamp, 'pass-a');
+    ok(aRe.profile.favorites.includes(favId), 'お気に入り: 再ログイン後も保持される（サーバー保存）');
+    const f2 = await fav(a.token, favId); const f2j = await f2.json();
+    ok(f2.status === 200 && f2j.favorite === false && !f2j.favorites.includes(favId), 'お気に入り: もう一度押すと外れる');
+    const unowned = catJ.find(h => !aRe.profile.unlocked.includes(h.id));
+    const f3 = await fav(a.token, unowned.id);
+    ok(f3.status === 400, 'お気に入り: 未所持の馬には付けられない');
 
     console.log('— ワンタイム付与（フェーズ38: grant-20261130） —');
     // 対象プレイヤー「あああ」は登録/ログイン時に一度だけ +100,000G。
@@ -218,6 +243,20 @@ async function main() {
     const peakTrained = maxBase * (1 + (maxRating - 90) * 0.0011) * trainFns.trainSpdMul('sodashi') * 1.19 * 1.05;
     ok(peakTrained < 24, `調教効果: Lv10最大強化でも持続ピーク ${peakTrained.toFixed(2)}m/s < サーバー上限24m/s（正規の調教で弾かれない）`);
     ok(htmlSrcT.includes('Math.min(target, 24.0 * SPEED_MULT)'), '調教効果: クライアントの目標速度上限24.0は不変');
+
+    console.log('— ガチャ: コンプリート（フェーズ39） —');
+    // 「あああ」は付与＋調教の後で残高82,500G・所持8頭。残り46頭を46回で
+    // コンプリートできること（46,000G）、その後は complete で拒否されること
+    let compDraws = 0, compRefuse = null;
+    for (let i = 0; i < 60; i++) {
+      const r = await gacha(grant1.token);
+      const j = await r.json();
+      if (r.status !== 200) { compRefuse = j; break; }
+      compDraws++;
+    }
+    const grantFinal = await auth('あああ', 'pass-grant');
+    ok(compDraws === 46 && grantFinal.profile.unlocked.length === 54 && grantFinal.profile.balance === 82500 - 46000, `ガチャ: 46回で全54頭コンプリート（残高 ${grantFinal.profile.balance}G）`);
+    ok(compRefuse && compRefuse.complete === true, 'ガチャ: コンプリート後は引けない（complete）');
 
     const ca = await connect(a.token);
     const cb = await connect(b.token);
