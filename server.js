@@ -20,7 +20,7 @@ const CAT = require('./catalog');
    混在状態のまま公開され、1200m指定が旧カタログの距離リストに無く黙って2000mに
    化けた。/health と認証応答でこの値を返し、クライアントが不一致を検出して
    画面に警告を出すことで、混在デプロイを即座に可視化する。 */
-const BUILD_VERSION = 'phase37';
+const BUILD_VERSION = 'phase38';
 /* 距離の受理: 数値化してから判定する（文字列 "1200" 等の型違いを黙って
    2000m に化けさせない）。不正値のフォールバック時はログに残す。 */
 function validDistance(v) {
@@ -33,7 +33,7 @@ function validDistance(v) {
 const PORT = process.env.PORT || 3000;
 const TRACK_LEN = 2000;          // 物理コース1周（ゴール固定。レース距離はこれ以下で、スタートが前にずれる）
 const FINISH_S = 525;            // 決勝線の物理位置（フェーズ33: 最終コーナー出口= s 0 からホームストレートを 525m 進んだ点。クライアントと同値）
-const FIELD_SIZE = CAT.FIELD_SIZE; // 18頭立て（名簿50頭から抽選）
+const FIELD_SIZE = CAT.FIELD_SIZE; // 18頭立て（名簿から抽選）
 const MAX_HUMANS = 8;            // 1部屋の最大人数（残りはNPC）
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data'); // 保存先は環境変数で変更可（デプロイ先の永続ディスク向け）
 const DATA_FILE = path.join(DATA_DIR, 'players.json');
@@ -49,6 +49,13 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
    横移動速度はすべてこの定数に連動するので、ここを変えれば一律に戻る。
    クライアント public/index.html の SPEED_MULT と必ず同値にすること */
 const SPEED_MULT = 1.0;
+/* NPCバランス調整（フェーズ38）: NPCの目標速度への一律倍率。プレイヤーは
+   ムチ・予測ガイド・フォローキャップ無し等の構造的優位を持つ一方、中堅馬では
+   完璧に乗っても勝負にならない（実測: レーティング89の馬＋最適プレイで
+   平均12.0着/120レース）ため、NPC側を一律に弱める。全NPCへ同じ倍率なので
+   NPC同士の相対バランス（観戦オッズの前提）は保たれる。値は
+   tools/sim-player.js の実測で決定（環境変数は計測用）。 */
+const NPC_HANDICAP = Number(process.env.KEIBA_NPC_HANDICAP) || 0.995;
 const MAX_SPEED = Number(process.env.KEIBA_MAX_SPEED) || 24 * SPEED_MULT; // m/s（テスト時のみ環境変数で緩和）
 /* ゲートタイミング合わせフェーズの制限時間（フェーズ35）: 部屋レースでは
    全員の準備OKが揃っても即発走せず、まず全員がスタートダッシュの
@@ -57,7 +64,7 @@ const MAX_SPEED = Number(process.env.KEIBA_MAX_SPEED) || 24 * SPEED_MULT; // m/s
 const GATE_TIMING_TIMEOUT_MS = Math.max(500, Number(process.env.KEIBA_GATE_TIMING_MS) || 12000);
 const POS_JITTER_M = 2.5;        // 位置検証のジッター許容(m)
 
-/* ---------------- 馬カタログ（実在の名馬50頭、catalog.js＝1人用DEFSが正） ---------------- */
+/* ---------------- 馬カタログ（実在の名馬54頭、catalog.js が正（フェーズ38で4頭追加）） ---------------- */
 const HORSES = CAT.HORSES;
 const horseById = CAT.horseById;
 const horseByName = CAT.horseByName;
@@ -89,7 +96,37 @@ function hashPassword(password, salt) {
 }
 function publicProfile(nickname) {
   const p = players[nickname];
-  return { nickname, balance: p.balance, unlocked: p.unlocked, wins: p.wins, races: p.races };
+  return { nickname, balance: p.balance, unlocked: p.unlocked, wins: p.wins, races: p.races, training: p.training || {} };
+}
+/* 調教（フェーズ38）: プレイヤーごと・馬ごとの育成レベル（p.training[horseId]）。
+   レベル上限10、費用は次Lv = 500G × (現在Lv+1)（Lv10まで総額27,500G）。
+   効果は控えめに抑える: 基礎速度 +0.07%/Lv（最大 +0.7% ＝ レーティング換算で
+   約+2.4相当）、スタミナ消費 −1%/Lv（最大 −10%）。効くのは本人がその馬で
+   出走する時だけ（クライアントの自馬物理が profile の training を参照）。
+   NPC・観戦のオッズ計算には一切影響しない。クライアント public/index.html の
+   TRAIN_* 定数と必ず同値にすること。 */
+const TRAIN_MAX_LV = 10;
+const TRAIN_COST = lv => 500 * (lv + 1); // 現在Lv → 次Lvの費用(G)
+const TRAIN_SPD_PER_LV = 0.0007;         // 基礎速度 +0.07%/Lv
+const TRAIN_STAM_PER_LV = 0.01;          // スタミナ消費 −1%/Lv
+function trainLvOf(p, horseId) { return (p.training && p.training[horseId]) || 0; }
+/* ワンタイム付与（フェーズ38）: 特定プレイヤーへ一度だけ残高を加算する仕組み。
+   付与済みフラグはプレイヤーデータ内 p.grants[key] に保存され永続化される
+   ため、再ログイン・再接続・サーバー再起動のいずれでも二重付与にならない。
+   適用タイミングはログイン（authPlayer）と接続（WS hello）と起動時移行。 */
+const ONE_TIME_GRANTS = [
+  { key: 'grant-20261130', nickname: 'あああ', amount: 100000 },
+];
+function applyOneTimeGrants(p, nickname) {
+  if (!p.grants || typeof p.grants !== 'object') p.grants = {};
+  let changed = false;
+  for (const g of ONE_TIME_GRANTS) {
+    if (g.nickname !== nickname || p.grants[g.key]) continue;
+    p.grants[g.key] = 1;
+    p.balance = (Number(p.balance) || 0) + g.amount;
+    changed = true;
+  }
+  return changed;
 }
 /* プレイヤー記録の拡張フィールド（ミッション進捗カウンタ・受取済み・賭け履歴・
    騎手ランキングのシーズン状態・次のレースのグレード・観戦セッション）。
@@ -108,6 +145,8 @@ function normalizePlayer(p) {
   if (!Array.isArray(p.bets)) p.bets = [];                 // 賭け履歴（精算・収支集計用）
   if (!p.nextBetId) p.nextBetId = 1;
   if (!p.season) p.season = { n: 1, races: 0, wins: {}, prevWins: null, prevSeason: 0 };
+  if (!p.training || typeof p.training !== 'object') p.training = {}; // 調教レベル（フェーズ38）
+  if (!p.grants || typeof p.grants !== 'object') p.grants = {};         // ワンタイム付与の受取記録（フェーズ38）
   if (p.pendingGrade === undefined) p.pendingGrade = null;
   if (p.watchSession === undefined) p.watchSession = null;
   if (!Array.isArray(p.unlocked)) p.unlocked = [];
@@ -190,9 +229,14 @@ function authPlayer(nickname, password) {
       salt, passHash: hashPassword(password, salt),
       balance: CAT.INITIAL_BALANCE, unlocked: [...DEFAULT_UNLOCKED], paidIds: [], wins: 0, races: 0,
     });
+    applyOneTimeGrants(p, nickname);
     persistPlayer(nickname);
   } else if (p.passHash !== hashPassword(password, p.salt)) {
     return { error: '合言葉が違います' };
+  } else {
+    // ログイン時: 未受取のワンタイム付与があれば加算して保存（フェーズ38）
+    normalizePlayer(p);
+    if (applyOneTimeGrants(p, nickname)) persistPlayer(nickname);
   }
   const token = crypto.randomBytes(16).toString('hex');
   sessions.set(token, nickname);
@@ -280,7 +324,7 @@ const server = http.createServer((req, res) => {
     persistPlayer(nickname);
     json(200, { grade: p.pendingGrade, raceName: CAT.RACE_INFO[distance].name, category: CAT.RACE_INFO[distance].category, distance });
   })) return;
-  // 観戦レースの出走抽選: 名簿50頭から18頭＋当日の調子（新聞の印と連動する form）をサーバーが決める
+  // 観戦レースの出走抽選: 名簿54頭から18頭＋当日の調子（新聞の印と連動する form）をサーバーが決める
   if (apiPost('/api/watch/field', ({ nickname, p, args, json }) => {
     const distance = validDistance(args.distance);
     const names = HORSES.map(h => h.name);
@@ -326,6 +370,21 @@ const server = http.createServer((req, res) => {
     p.balance += CAT.RELIEF_AMOUNT;
     persistPlayer(nickname);
     json(200, { amount: CAT.RELIEF_AMOUNT, balance: p.balance });
+  })) return;
+  // 調教（フェーズ38）: 解放済みの馬の調教レベルを1上げる。金額・上限はサーバー側で判定
+  if (apiPost('/api/train', ({ nickname, p, args, json }) => {
+    const h = horseById(args.horseId);
+    if (!h) { json(400, { error: '馬が見つかりません' }); return; }
+    if (!p.unlocked.includes(h.id)) { json(400, { error: 'この馬はまだ解放していません' }); return; }
+    const lv = trainLvOf(p, h.id);
+    if (lv >= TRAIN_MAX_LV) { json(400, { error: '調教レベルは最大です' }); return; }
+    const cost = TRAIN_COST(lv);
+    if (p.balance < cost) { json(400, { error: '所持金が足りません' }); return; }
+    p.balance -= cost;
+    if (!p.training || typeof p.training !== 'object') p.training = {};
+    p.training[h.id] = lv + 1;
+    persistPlayer(nickname);
+    json(200, { horseId: h.id, lv: lv + 1, cost, balance: p.balance, training: p.training });
   })) return;
   if (apiPost('/api/missions', ({ p, json }) => json(200, { missions: missionsView(p) }))) return;
   if (apiPost('/api/missions/claim', ({ nickname, p, args, json }) => {
@@ -817,7 +876,8 @@ function stepNpc(room, view, n, dt, now) {
   const heavySpd = going.id === 'ryo' ? 1 : (1 + ((n.heavy || 1) - 1) * (going.id === 'ju' ? 1 : 0.55));
   let target = n.base * (1 + ((n.rating || 90) - 90) * 0.0011) * n.dayForm * npcAptMul(n.apt, L)
     * pc.mul * npcRaceShapeMod(room, n) * tired * going.speed * heavySpd
-    * (1 + Math.sin(room.raceClock * 0.6 + n.num * 2.3) * 0.004);
+    * (1 + Math.sin(room.raceClock * 0.6 + n.num * 2.3) * 0.004)
+    * NPC_HANDICAP; // フェーズ38: NPC一律ハンデ（プレイヤーには掛からない）
   // 追走キャップ: 前の馬との間隔を保つ（1人用 followCap）
   if (n.dist > 60) {
     const wantGap = 2.6 + ((n.num * 13) % 10) / 6;
@@ -907,7 +967,7 @@ function buildField(room) {
       room.npcs.push(makeNpc(room, h, lane, nextJockey(), room.watchSession.form[name] || 1, startLat, styleKey));
     });
   } else {
-    // 騎手: 人間の馬以外からNPCを補充して18頭立て（名簿50頭からランダム抽選）
+    // 騎手: 人間の馬以外からNPCを補充して18頭立て（名簿からランダム抽選）
     const usedIds = new Set([...room.members.values()].map(m => m.horseId));
     const pool = HORSES.filter(h => !usedIds.has(h.id));
     let lane = room.members.size;
@@ -1223,6 +1283,11 @@ wss.on('connection', ws => {
     if (msg.type === 'hello') {
       nickname = sessions.get(msg.token);
       if (!nickname) { send(ws, { type: 'error', message: 'ログインが必要です' }); return; }
+      // 接続時: 未受取のワンタイム付与があれば加算してから profile を返す（フェーズ38）
+      if (players[nickname]) {
+        normalizePlayer(players[nickname]);
+        if (applyOneTimeGrants(players[nickname], nickname)) persistPlayer(nickname);
+      }
       send(ws, { type: 'welcome', profile: publicProfile(nickname), horses: HORSES, version: BUILD_VERSION });
       // 再接続: roomCodeがあれば元の部屋に戻す
       if (msg.roomCode && rooms.has(msg.roomCode)) {
@@ -1432,6 +1497,7 @@ if (require.main === module) (async () => {
       const before = (players[k].unlocked || []).length;
       const balBefore = players[k].balance;
       normalizePlayer(players[k]); // 旧データに拡張フィールドを補い、初期解放の保証マージ＋残高フロア移行を適用
+      applyOneTimeGrants(players[k], k); // ワンタイム付与（フェーズ38）: 残高が変われば下の merged 判定で保存される
       if ((players[k].unlocked || []).length !== before || players[k].balance !== balBefore) merged++;
     }
     if (merged > 0) { persistAll(); console.log(`[store] 起動時移行（初期解放マージ／残高フロア）を ${merged} 件に適用し保存しました`); }
@@ -1455,4 +1521,4 @@ if (require.main === module) (async () => {
 })();
 
 /* テスト/計測用エクスポート（require された時だけ有効。通常起動では使わない） */
-module.exports = { buildField, tickNpcs, makeNpc, npcMakePlan, CAT, SPEED_MULT, TRACK_LEN, liveRankMap, allPositions };
+module.exports = { buildField, tickNpcs, makeNpc, npcMakePlan, CAT, SPEED_MULT, TRACK_LEN, liveRankMap, allPositions, TRAIN_MAX_LV, TRAIN_COST, TRAIN_SPD_PER_LV, TRAIN_STAM_PER_LV, ONE_TIME_GRANTS, MAX_SPEED };
