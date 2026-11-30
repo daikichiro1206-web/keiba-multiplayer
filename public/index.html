@@ -33,6 +33,20 @@
   #walletBar { position:sticky; top:0; z-index:30; display:flex; align-items:center; gap:10px;
     background:linear-gradient(180deg,rgba(43,84,34,.97),rgba(27,56,20,.95)); padding:10px 14px; border-bottom:2px solid rgba(255,213,79,.45); flex-wrap:wrap; backdrop-filter:blur(4px); }
   #walletBar .bal { font-size:19px; font-weight:bold; color:#ffd54f; }
+  /* カテゴリ見出し（フェーズ40: 機能のカテゴリ分け・画面整理） */
+  .secTitle { font-size:15px; font-weight:900; letter-spacing:.04em; margin:20px 0 8px; padding-left:9px; border-left:5px solid #ffd54f; }
+  .secTitle.first { margin-top:6px; }
+  /* 開始ボタンの上部固定バー（フェーズ40）: スクロールしても開始ボタンが
+     画面上部（所持金バーの直下）に残る。--wbh は所持金バーの実高さ（JSで計測） */
+  .stickyStart { position:sticky; top:var(--wbh,0px); z-index:25; padding:8px 2px 10px;
+    background:linear-gradient(180deg, rgba(21,52,16,.97) 82%, rgba(21,52,16,0)); }
+  .stickyStart button { margin:0; }
+  /* 部屋モードの2択チップ（フェーズ40: 賭ける／レースだけ） */
+  .modeChips { display:flex; gap:8px; }
+  .modeChips button { flex:1; padding:12px 8px; font-size:15px; border-radius:14px; background:linear-gradient(180deg,#5d7f95,#45677c); }
+  .modeChips button.sel { background:linear-gradient(180deg,#5cc465,#34a24b); outline:2px solid #ffd54f; }
+  .modeChips button small { display:block; font-size:11.5px; font-weight:400; opacity:.92; margin-top:2px; }
+  .modeChips button:disabled { opacity:.8; }
   #walletBar .spacer { flex:1; }
   #walletBar button { padding:6px 10px; font-size:14px; margin:0; }
   /* レース情報カード・距離選択 */
@@ -179,7 +193,8 @@
     /* フェーズ22: 配色を刷新（旧: 茶色＋緑で「キモい」との評価）。外側=コーラルレッド
        （早すぎ/遅すぎ）、中間=オレンジ→スカイブルー、中央の完璧ゾーン=ゴールドにし、
        ゲームらしいポップなグラデーションにした。ゾーン幅（中央46〜54%）は従来どおり */
-    #gateTrack { position:relative; height:26px; margin:12px 0 6px; background:linear-gradient(90deg,#e53935,#ff7043 26%,#ffb74d 40%,#4fc3f7 46.5%,#ffd54f 50%,#4fc3f7 53.5%,#ffb74d 60%,#ff7043 74%,#e53935); border-radius:13px; overflow:hidden; box-shadow:inset 0 2px 5px rgba(0,0,0,.35); }
+    /* ゾーン色はフェーズ40の判定幅に一致（中心±5.5%=パーフェクト金/±14%=好スタート水色/±25%=ふつう橙/外側=出遅れ赤） */
+    #gateTrack { position:relative; height:26px; margin:12px 0 6px; background:linear-gradient(90deg,#e53935,#ff7043 25%,#ffb74d 36%,#4fc3f7 44.5%,#ffd54f 50%,#4fc3f7 55.5%,#ffb74d 64%,#ff7043 75%,#e53935); border-radius:13px; overflow:hidden; box-shadow:inset 0 2px 5px rgba(0,0,0,.35); }
     #gateNeedle { position:absolute; top:-2px; width:4px; height:30px; background:#fff; border-radius:2px; box-shadow:0 0 10px #ffd54f,0 0 4px #fff; left:0; }
     #gateResult { min-height:22px; font-weight:900; font-size:15px; }
     #gateWait { min-height:18px; font-size:12.5px; font-weight:700; color:#bcd7ff; }
@@ -290,6 +305,8 @@
 
 <div class="panel hidden" id="screenHome">
   <h1>🏠 ホーム</h1>
+  <!-- カテゴリ分け（フェーズ40）: 機能を「レース」「記録・その他」のまとまりに整理 -->
+  <div class="secTitle first">🏁 レース</div>
   <div class="card" id="raceInfoCard">
     <div style="font-size:13px;opacity:.85">次のレース</div>
     <div style="font-size:18px;font-weight:bold"><span id="rcName">中距離チャンピオンシップ</span><span class="g1-badge" id="rcG1" style="display:none">G1</span></div>
@@ -309,24 +326,31 @@
     <button id="btnWatchMode" class="sub">🎫 観戦して賭ける</button>
     <button id="btnMultiMode" class="sub">👥 友達と対戦（マルチ）</button>
   </div>
-  <div class="home-btns2">
-    <button class="sub" id="btnMissions">🎯 ミッション</button>
-    <button class="sub" id="btnRanking">🏆 騎手ランキング</button>
-    <button class="sub" id="btnStats">📊 記録・収支</button>
-  </div>
-  <button id="btnRelief" class="hidden" style="width:100%;margin-top:10px;background:linear-gradient(135deg,#e2554f,#b3242e);color:#fff">💸 破産救済：500Gを受け取る</button>
   <div class="card hidden" id="soloPanel">
     <p style="margin:6px 0">自分＋NPC17頭の18頭立て。部屋コードは不要、そのままレースできます。</p>
+    <!-- 開始ボタンはパネルの先頭＋上部固定（フェーズ40）: 馬を選びながらでも常時押せる -->
+    <div class="stickyStart"><button id="btnSoloStart" style="width:100%">この馬でレース開始</button></div>
     <div id="soloPickerSlot"></div>
-    <button id="btnSoloStart" style="width:100%">この馬でレース開始</button>
   </div>
   <div class="hidden" id="multiPanel">
+    <div style="font-size:13px;opacity:.85;margin:8px 0 4px">部屋のモード（あとからロビーでも変更できます）</div>
+    <div class="modeChips" id="createModeChips">
+      <button data-cmode="0" type="button" class="sel">🏇 レースだけ<small>賭けなしでそのまま発走</small></button>
+      <button data-cmode="1" type="button">🎫 賭ける<small>全員が賭けてから発走</small></button>
+    </div>
     <button id="btnCreate" style="width:100%">部屋を作る</button>
     <div class="card">
       <input id="joinCode" placeholder="部屋コード（例: ABCDE）" style="width:60%; text-transform:uppercase">
       <button id="btnJoin">参加する</button>
     </div>
   </div>
+  <div class="secTitle">📊 記録・その他</div>
+  <div class="home-btns2">
+    <button class="sub" id="btnMissions">🎯 ミッション</button>
+    <button class="sub" id="btnRanking">🏆 騎手ランキング</button>
+    <button class="sub" id="btnStats">📊 記録・収支</button>
+  </div>
+  <button id="btnRelief" class="hidden" style="width:100%;margin-top:10px;background:linear-gradient(135deg,#e2554f,#b3242e);color:#fff">💸 破産救済：500Gを受け取る</button>
   <p class="err" id="homeErr"></p>
   <p style="font-size:12px;opacity:.75">馬モデル: "Bay Horse" by vinish.dev (https://vinish.dev/free-3d-models/), CC BY 4.0（毛色変更・軽量化のため改変）</p>
 </div>
@@ -334,17 +358,53 @@
 <div class="panel hidden" id="screenLobby">
   <h1>ロビー</h1>
   <div class="card">部屋コード: <span class="code" id="roomCode"></span><br>友達にこのコードを送ってね。全員の準備OKでスタート（最大8人＋NPCで18頭立て）。</div>
-  <button id="btnReady" style="width:100%;font-size:17px;padding:14px">準備OK</button>
+  <!-- 部屋モード（フェーズ40）: ロビー上部の目立つ場所に2択を置く -->
+  <div class="secTitle">🎮 モード</div>
+  <div class="modeChips" id="lobbyModeChips">
+    <button data-betmode="0" type="button">🏇 レースだけ<small>賭けなしでそのまま発走</small></button>
+    <button data-betmode="1" type="button">🎫 賭ける<small>全員が賭ける/賭けないを決めてから発走</small></button>
+  </div>
+  <div id="lobbyModeNote" style="font-size:12.5px;opacity:.85;margin-top:6px"></div>
+  <!-- 準備ボタンは上部固定（フェーズ35で上部化、フェーズ40でsticky化） -->
+  <div class="stickyStart"><button id="btnReady" style="width:100%;font-size:17px;padding:14px">準備OK</button></div>
   <div class="card" id="lobbyMeta" style="font-size:15px;font-weight:800"></div>
+  <div class="secTitle">🏁 距離（ステージ）</div>
   <div class="card">
-    <div style="font-weight:800;margin-bottom:6px">🏁 距離（ステージ）</div>
     <div id="lobbyDistChips">
       <button data-dist="1200" type="button">1200m</button><button data-dist="1600" type="button">1600m</button><button data-dist="2000" type="button">2000m</button><button data-dist="2400" type="button">2400m</button>
     </div>
     <div id="lobbyDistNote" style="font-size:12px;color:#9fb6d8;margin-top:6px"></div>
   </div>
+  <div class="secTitle">👥 メンバー</div>
   <div class="card" id="memberList"></div>
+  <!-- 部屋賭け（フェーズ40）: 賭けるモードのときだけ出る。出走表はロビーで確定済み -->
+  <div class="card hidden" id="lobbyBetCard">
+    <div style="font-weight:800">🎫 このレースに賭ける</div>
+    <div style="font-size:12.5px;opacity:.85;margin-top:2px">出走表は確定済みです。メンバーや誰かの馬が変わると、出走表が引き直されて賭けは全額返金されます。出走する自分の馬にも賭けられます。</div>
+    <div class="bet-tabs" id="rbTabs"></div>
+    <div id="rbList"></div>
+    <div style="font-size:13px;opacity:.85;margin-top:10px">賭け金（50G刻み）</div>
+    <input type="range" class="stake" id="rbStakeRange" min="100" step="50" value="100">
+    <div class="stake-row">
+      <button class="sub" data-rstake-set="100">100G</button>
+      <button class="sub" data-rstake-set="300">300G</button>
+      <button class="sub" data-rstake-set="500">500G</button>
+      <button class="sub" data-rstake-set="1000">1000G</button>
+      <button class="sub" data-rstake-delta="-50">−50</button>
+      <button class="sub" data-rstake-delta="50">＋50</button>
+      <button class="sub" data-rstake-max="1">全額</button>
+    </div>
+    <div id="rbSummary" style="font-size:14px;margin-top:8px"></div>
+    <button id="btnRoomBet" style="width:100%;margin-top:8px">この内容で賭ける</button>
+    <button id="btnRoomBetSkip" class="sub" style="width:100%;margin-top:8px">賭けない（これで確定）</button>
+    <div id="rbMyBet" style="font-size:14px;margin-top:8px"></div>
+    <button id="btnRoomBetCancel" class="sub hidden" style="width:100%;margin-top:6px">賭けを取り消す（全額返金）</button>
+    <div id="rbBets" style="font-size:13px;margin-top:10px"></div>
+    <p class="err" id="rbErr"></p>
+  </div>
+  <div class="secTitle">🐴 馬を選ぶ</div>
   <div id="lobbyPickerSlot"></div>
+  <button id="btnDissolve" class="hidden" style="width:100%;margin-top:16px;background:linear-gradient(135deg,#e2554f,#b3242e);color:#fff">🚪 部屋を解散する</button>
   <p class="err" id="lobbyErr"></p>
 </div>
 
@@ -367,8 +427,10 @@
     <button id="pkGacha" style="width:100%;margin-top:8px"></button>
     <div id="gachaResult" style="font-size:15px;font-weight:800;margin-top:8px"></div>
   </div>
+  <div class="secTitle">🔍 絞り込み</div>
   <div class="filterAxis" id="pkAxis"></div>
   <div class="filterVals" id="pkVals"></div>
+  <div class="secTitle">🐴 馬一覧</div>
   <div class="horseGrid" id="pkGrid"></div>
   <p id="pkEmpty" class="hidden" style="font-size:13px;opacity:.8">該当する馬がいません</p>
 </div>
@@ -438,6 +500,7 @@
   <h1>結果</h1>
   <div class="card" id="resultMeta" style="font-size:13.5px"></div>
   <div class="card hidden" id="watchResultCard" style="font-size:15px;font-weight:bold"></div>
+  <div class="card hidden" id="roomBetCard" style="font-size:14px"></div>
   <div class="card">
     <div id="photoResult" style="font-weight:bold"></div>
     <div id="foulResult" style="font-weight:bold"></div>
@@ -453,6 +516,11 @@
 <div class="panel hidden" id="screenBet">
   <h1>🎫 観戦して賭ける</h1>
   <div class="card" id="betRaceCard" style="font-size:14px"></div>
+  <!-- 開始ボタンは上部固定（フェーズ40）: 出走表を選びながらでも常時押せる -->
+  <div class="stickyStart">
+    <div id="betSummary" style="font-size:14px"></div>
+    <button id="btnBetStart" style="width:100%;margin-top:6px">この内容で買ってレース開始</button>
+  </div>
   <div style="font-size:13px;opacity:.85">券種を選ぶ</div>
   <div class="bet-tabs" id="betTabs"></div>
   <div id="betList"></div>
@@ -468,8 +536,6 @@
       <button class="sub" data-stake-delta="50">＋50</button>
       <button class="sub" data-stake-max="1">全額</button>
     </div>
-    <div id="betSummary" style="font-size:14px;margin-top:8px"></div>
-    <button id="btnBetStart" style="width:100%;margin-top:8px">この内容で買ってレース開始</button>
     <button id="btnBetBack" class="sub" style="width:100%;margin-top:8px">ホームに戻る</button>
     <p class="err" id="betErr"></p>
   </div>
@@ -536,7 +602,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase39';
+const CLIENT_BUILD = 'phase40';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -869,9 +935,18 @@ $('btnLogin').onclick = async () => {
   connectWs();
   showHome();
 };
+/* 上部固定バー（.stickyStart）のオフセット（フェーズ40）: 所持金バーの実高さを
+   CSS変数 --wbh に反映し、固定バーが所持金バーの直下に張り付くようにする */
+function fitStickyTop() {
+  const wb = $('walletBar');
+  const h = wb && !wb.classList.contains('hidden') ? wb.offsetHeight : 0;
+  document.documentElement.style.setProperty('--wbh', h + 'px');
+}
+window.addEventListener('resize', fitStickyTop);
 function refreshWallet() {
   if (!profile) return;
   $('walletBar').classList.remove('hidden');
+  fitStickyTop();
   $('walletName').textContent = profile.nickname + ' さん';
   $('walletBal').textContent = profile.balance.toLocaleString();
   $('walletMeta').textContent = `解放 ${profile.unlocked.length}頭 ／ ${profile.wins}勝 ／ ${profile.races}戦`;
@@ -919,7 +994,16 @@ function connectWs() {
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type === 'welcome') { profile = m.profile; horses = m.horses; refreshWallet(); checkServerVersion(m.version); }
-    else if (m.type === 'error') { $('homeErr').textContent = m.message; $('lobbyErr').textContent = m.message; }
+    else if (m.type === 'error') { $('homeErr').textContent = m.message; $('lobbyErr').textContent = m.message; const rbe = $('rbErr'); if (rbe) rbe.textContent = m.message; }
+    else if (m.type === 'roomBetOk') { if (profile) profile.balance = m.balance; refreshWallet(); }
+    else if (m.type === 'roomBetCanceled') { if (profile) profile.balance = m.balance; refreshWallet(); }
+    else if (m.type === 'roomDissolved') {
+      // 部屋の解散通知（フェーズ40）: 全員ホームへ戻す
+      localStorage.removeItem('km_room');
+      roomState = null;
+      showHome();
+      $('homeErr').textContent = `部屋が解散されました（ホスト: ${m.by || ''}）`;
+    }
     else if (m.type === 'room') {
       roomState = m.room;
       /* 結果画面・リプレイを見ている間は画面を切り替えない（フェーズ34）:
@@ -1202,10 +1286,14 @@ $('btnSoloMode').onclick = () => {
   soloMode = true;
   $('soloPanel').classList.remove('hidden'); $('multiPanel').classList.add('hidden');
   attachPicker('soloPickerSlot', 'solo');
+  // フェーズ40: パネルを開いたら開始ボタンのある位置まで寄せる（短い画面でも
+  // 開始ボタンがスクロールなしで目に入るように）
+  $('soloPanel').scrollIntoView({ block: 'start' });
 };
 $('btnMultiMode').onclick = () => {
   soloMode = false;
   $('multiPanel').classList.remove('hidden'); $('soloPanel').classList.add('hidden');
+  $('multiPanel').scrollIntoView({ block: 'start' });
 };
 $('btnSoloStart').onclick = () => { if (selectedHorseId) send({ type: 'soloStart', horseId: selectedHorseId, distance: selDistance }); };
 document.querySelectorAll('.distChips button').forEach(b => {
@@ -1220,7 +1308,17 @@ $('btnRelief').onclick = async () => {
 };
 
 /* ---------- ロビー ---------- */
-$('btnCreate').onclick = () => send({ type: 'createRoom', distance: selDistance });
+/* 部屋作成時のモード選択（フェーズ40）: 作成パネルのチップで選んだモードを
+   createRoom に同梱する（ロビーでも切り替え可能） */
+let createBetMode = false;
+document.querySelectorAll('#createModeChips button').forEach(b => {
+  b.onclick = () => {
+    createBetMode = b.dataset.cmode === '1';
+    document.querySelectorAll('#createModeChips button').forEach(x => x.classList.toggle('sel', x === b));
+    sfx('click');
+  };
+});
+$('btnCreate').onclick = () => send({ type: 'createRoom', distance: selDistance, betMode: createBetMode });
 $('btnJoin').onclick = () => send({ type: 'joinRoom', code: $('joinCode').value.trim() });
 function renderLobby(room) {
   if (room.state !== 'lobby' && room.state !== 'countdown') return;
@@ -1232,8 +1330,13 @@ function renderLobby(room) {
   const me = room.players.find(p => p.nickname === myName);
   if (me && me.horseId) selectedHorseId = me.horseId;
   attachPicker('lobbyPickerSlot', 'lobby');
-  $('memberList').innerHTML = room.players.map(p =>
-    `<div>${p.connected ? '🟢' : '⚪'} ${p.nickname} — ${p.horseName} ${p.ready ? '✅準備OK' : '…準備中'}</div>`).join('');
+  /* メンバー一覧（フェーズ40）: 賭けるモードでは各人の賭け決定状況も併記する */
+  $('memberList').innerHTML = room.players.map(p => {
+    const betTag = room.betMode
+      ? (p.betDone ? ' ／ 🎫 賭け済み' : (p.betSkip ? ' ／ 🙅 賭けない' : ' ／ ⏳ 賭け未定'))
+      : '';
+    return `<div>${p.connected ? '🟢' : '⚪'} ${p.nickname} — ${p.horseName} ${p.ready ? '✅準備OK' : '…準備中'}${betTag}</div>`;
+  }).join('');
   $('btnReady').textContent = me && me.ready ? '準備を取り消す' : '準備OK';
   /* 距離（ステージ）選択（フェーズ35追加）: 現在の距離を全員にはっきり見せ、
      ホストだけが変更できる。変更はサーバー経由で全員へ即時反映される。 */
@@ -1248,6 +1351,25 @@ function renderLobby(room) {
     : canSetDist
       ? 'ホストはここで距離を変更できます（変更すると全員の準備がリセットされます）'
       : `いまの距離は ${room.distance}m。距離はホスト（${room.owner || '—'}）が決めます`;
+  /* 部屋モード表示（フェーズ40）: 現在のモードを全員にはっきり見せ、
+     ホストだけが切り替えられる（切替で全員の準備がリセットされる） */
+  const canSetMode = isHost && room.mode !== 'watch';
+  document.querySelectorAll('#lobbyModeChips button').forEach(b => {
+    b.classList.toggle('sel', (b.dataset.betmode === '1') === !!room.betMode);
+    b.disabled = !canSetMode;
+  });
+  $('lobbyModeNote').textContent = room.mode === 'watch'
+    ? '観戦レースにモードはありません'
+    : room.betMode
+      ? (canSetMode
+        ? 'いまは「🎫 賭けるモード」です。全員が賭ける/賭けないを決めないと発走しません（切替で全員の準備がリセットされます）'
+        : `いまは「🎫 賭けるモード」です。全員が賭ける/賭けないを決めないと発走しません（モードはホスト ${room.owner || ''} が決めます）`)
+      : (canSetMode
+        ? 'いまは「🏇 レースだけモード」です（切替で全員の準備がリセットされます）'
+        : `いまは「🏇 レースだけモード」です（モードはホスト ${room.owner || ''} が決めます）`);
+  /* 解散ボタン（フェーズ40）: ホストにだけ出す（解散はロビーでのみ可能） */
+  $('btnDissolve').classList.toggle('hidden', !(isHost && room.state === 'lobby'));
+  renderRoomBet(room, me);
 }
 $('btnReady').onclick = () => {
   const me = roomState && roomState.players.find(p => p.nickname === myName);
@@ -1256,6 +1378,92 @@ $('btnReady').onclick = () => {
 document.querySelectorAll('#lobbyDistChips button').forEach(b => {
   b.onclick = () => { send({ type: 'setDistance', distance: Number(b.dataset.dist) }); sfx('click'); };
 });
+document.querySelectorAll('#lobbyModeChips button').forEach(b => {
+  b.onclick = () => { send({ type: 'setBetMode', betMode: b.dataset.betmode === '1' }); sfx('click'); };
+});
+$('btnDissolve').onclick = () => {
+  if (confirm('部屋を解散しますか？全員がホームに戻ります（未精算の賭けは全額返金されます）')) send({ type: 'dissolveRoom' });
+};
+
+/* ---------- 部屋賭け（フェーズ40） ----------
+   賭けるモードのロビーで、サーバー確定の出走表（room.field）に対して賭ける。
+   券種・オッズ表示は観戦賭けと同じ部品（BET_TYPES / computeOdds /
+   comboOddsClient）を使い、購入だけは WS の roomBet でサーバーが確定させる。 */
+let rbState = { type: 'win', picks: [], stake: 100, fieldVersion: -1 };
+function renderRoomBet(room, me) {
+  const card = $('lobbyBetCard');
+  const show = !!room.betMode && room.mode !== 'watch' && room.state === 'lobby' && Array.isArray(room.field) && room.field.length > 0;
+  card.classList.toggle('hidden', !show);
+  if (!show) return;
+  if (rbState.fieldVersion !== room.fieldVersion) {
+    // 出走表が引き直されたら選択をリセット（古い出走表への賭けを持ち越さない）
+    rbState = { type: rbState.type, picks: [], stake: rbState.stake, fieldVersion: room.fieldVersion };
+  }
+  const defs = room.field.map(f => horses.find(h => h.id === f.horseId)).filter(Boolean);
+  const oddsSet = computeOdds(defs);
+  const need = BET_PICK_COUNT[rbState.type];
+  $('rbTabs').innerHTML = BET_TYPES.map(t => `<button data-rbtype="${t.id}" class="${rbState.type === t.id ? 'on' : ''}">${t.label}</button>`).join('');
+  $('rbTabs').querySelectorAll('[data-rbtype]').forEach(b => b.onclick = () => { rbState.type = b.dataset.rbtype; rbState.picks = []; sfx('click'); if (roomState) renderLobby(roomState); });
+  /* 買い目はエントリキー（field の nickname）で保持する: 部屋レースでは
+     同じ馬に複数人が乗れるため、馬名では出走馬を特定できない（サーバーも同じ方式） */
+  const keyName = k => { const f = room.field.find(x => x.nickname === k); return f ? f.horseName : k; };
+  $('rbList').innerHTML = defs.map((h, i) => {
+    const f = room.field[i];
+    const key = f.nickname;
+    const sel = rbState.picks.includes(key);
+    const pi = rbState.picks.indexOf(key);
+    const single = rbState.type === 'win' ? oddsSet.win[i] : (rbState.type === 'place' ? oddsSet.place[i] : null);
+    return `<button class="bet-horse ${sel ? 'sel' : ''}" data-rpick="${key}">
+      <span class="bh-num">${i + 1}</span>
+      <span class="bh-main"><span class="bh-name">${h.name}${rbState.type === 'trifecta' && sel ? ` <span style="color:#c0392b">${pi + 1}着指定</span>` : ''}</span><br>
+      <span class="bh-sub">${h.style}${f && !f.npc ? ` ・ 🧑 ${f.nickname} が出走` : ' ・ NPC'}</span></span>
+      ${single ? `<span class="bh-odds">${single.toFixed(1)}倍</span>` : ''}
+    </button>`;
+  }).join('') + `<p style="font-size:12.5px;opacity:.8">あと ${Math.max(0, need - rbState.picks.length)} 頭選んでください（${BET_TYPES.find(t => t.id === rbState.type).label}は${need}頭${rbState.type === 'trifecta' ? '・選んだ順＝着順' : ''}）</p>`;
+  $('rbList').querySelectorAll('[data-rpick]').forEach(b => b.onclick = () => {
+    const key = b.dataset.rpick, at = rbState.picks.indexOf(key);
+    if (at >= 0) rbState.picks.splice(at, 1);
+    else { if (rbState.picks.length >= need) rbState.picks.shift(); rbState.picks.push(key); }
+    sfx('click'); if (roomState) renderLobby(roomState);
+  });
+  const bal = profile ? profile.balance : 0;
+  const range = $('rbStakeRange');
+  range.max = Math.max(100, Math.floor(bal / 50) * 50);
+  rbState.stake = clamp(rbState.stake, 100, Math.max(100, bal));
+  if (rbState.stake !== bal && rbState.stake % 50 !== 0) rbState.stake = Math.max(100, Math.floor(rbState.stake / 50) * 50);
+  range.value = rbState.stake;
+  const selIdx = rbState.picks.map(k => room.field.findIndex(f => f.nickname === k)).filter(i => i >= 0);
+  const odds = comboOddsClient(oddsSet, rbState.type, selIdx);
+  const complete = rbState.picks.length === need;
+  const myBet = (room.bets || []).find(b => b.nickname === myName);
+  $('rbSummary').innerHTML = complete
+    ? `${BET_TYPES.find(t => t.id === rbState.type).label}： ${rbState.picks.map(keyName).join(' ・ ')}<br>オッズ <b>${odds ? odds.toFixed(1) : '—'}倍</b> ／ 賭け金 <b>${fmtG(rbState.stake)}G</b> ／ 的中すると約 <b>${odds ? fmtG(Math.floor(rbState.stake * odds * (roomState && roomState.grade === 'g1' ? 1.5 : 1))) : '—'}G</b>`
+    : `賭け金 <b>${fmtG(rbState.stake)}G</b>（所持金 ${fmtG(bal)}G）`;
+  $('btnRoomBet').disabled = !complete || bal < 100 || !!myBet;
+  $('btnRoomBetSkip').disabled = !!myBet;
+  $('btnRoomBetSkip').textContent = me && me.betSkip ? '「賭けない」を取り消す' : '賭けない（これで確定）';
+  $('rbMyBet').innerHTML = myBet
+    ? `🎫 あなたの賭け: ${BET_TYPES.find(t => t.id === myBet.type).label} ${myBet.picks.join('・')} ／ ${fmtG(myBet.stake)}G × ${myBet.odds}倍`
+    : (me && me.betSkip ? '🙅 あなたは「賭けない」で確定しています' : '');
+  $('btnRoomBetCancel').classList.toggle('hidden', !myBet);
+  const others = (room.bets || []).filter(b => b.nickname !== myName);
+  $('rbBets').innerHTML = others.length
+    ? 'みんなの賭け:<br>' + others.map(b => `🎫 ${b.nickname}: ${BET_TYPES.find(t => t.id === b.type).label} ${b.picks.join('・')} ／ ${fmtG(b.stake)}G`).join('<br>')
+    : '';
+}
+$('rbStakeRange').oninput = e => { rbState.stake = Number(e.target.value); if (roomState) renderLobby(roomState); };
+document.querySelectorAll('[data-rstake-set]').forEach(b => b.onclick = () => { rbState.stake = Number(b.dataset.rstakeSet); if (roomState) renderLobby(roomState); });
+document.querySelectorAll('[data-rstake-delta]').forEach(b => b.onclick = () => { rbState.stake += Number(b.dataset.rstakeDelta); if (roomState) renderLobby(roomState); });
+document.querySelectorAll('[data-rstake-max]').forEach(b => b.onclick = () => { if (profile) { rbState.stake = profile.balance; if (roomState) renderLobby(roomState); } });
+$('btnRoomBet').onclick = () => {
+  $('rbErr').textContent = '';
+  send({ type: 'roomBet', betType: rbState.type, picks: [...rbState.picks], stake: rbState.stake });
+};
+$('btnRoomBetCancel').onclick = () => { $('rbErr').textContent = ''; send({ type: 'roomBetCancel' }); };
+$('btnRoomBetSkip').onclick = () => {
+  const me = roomState && roomState.players.find(p => p.nickname === myName);
+  send({ type: 'roomBetSkip', skip: !(me && me.betSkip) });
+};
 
 /* ---------- ミッション / ランキング / 記録（1人用 App.tsx の画面を移植） ---------- */
 function showSub(id) {
@@ -3358,9 +3566,22 @@ function towGate(dt) {
   gateGroup.rotation.y = Math.atan2(p.dx, p.dz);
   if (gateTow >= 1) gateGroup.visible = false;
 }
-/* ゲートのタイミングUI（1人用 startGateTiming を移植: 針は1.15秒周期の三角波） */
+/* ゲートのタイミングUI（1人用 startGateTiming が原型: 針は三角波）。
+   フェーズ40で難易度を緩和: 周期 1150ms → 1700ms（片道 575→850ms）に遅くし、
+   判定ゾーンを拡大＋出遅れペナルティを軽減した（GATE_TIERS 参照）。
+   実測前提（タイミング誤差 σ=125ms で狙って押すモデル）: 変更前は出遅れ52%・
+   パーフェクト10% → 変更後は出遅れ約9%・好スタート以上約66%。 */
+const GATE_PERIOD_MS = 1700;
+/* err（中心からのズレ 0..1）上限ごとの区分。下に行くほど緩い。
+   gateT = その間だけ加速が鈍る秒数（出遅れペナルティ）。 */
+const GATE_TIERS = [
+  { err: 0.11, gateT: 0, boost: true, txt: '⚡ パーフェクトスタート！', col: '#7CFC00' },
+  { err: 0.28, gateT: 0.2, boost: false, txt: '👍 好スタート！', col: '#aef29a' },
+  { err: 0.50, gateT: 0.5, boost: false, txt: '😐 ふつうのスタート', col: '#ffe9a8' },
+];
+const GATE_LATE_T = 1.0; // 出遅れの gateT（フェーズ39までは1.5）
 function gateNeedlePos() {
-  const ph = ((performance.now() - gateT0) / 1150) % 1;
+  const ph = ((performance.now() - gateT0) / GATE_PERIOD_MS) % 1;
   return ph < 0.5 ? ph * 2 : 2 - ph * 2;
 }
 function showGateUI() {
@@ -3389,14 +3610,13 @@ function pressGate(auto) {
   if (gatePressed) return;
   gatePressed = true;
   const pos = gateNeedlePos(), err = Math.abs(pos - 0.5) * 2;
+  const tier = GATE_TIERS.find(t => err <= t.err);
   let txt, col;
-  if (err <= 0.055) { gatePending = { gateT: 0, boost: true }; txt = '⚡ パーフェクトスタート！'; col = '#7CFC00'; }
-  else if (err <= 0.15) { gatePending = { gateT: 0.3, boost: false }; txt = '👍 好スタート！'; col = '#aef29a'; }
-  else if (err <= 0.28) { gatePending = { gateT: 0.8, boost: false }; txt = '😐 ふつうのスタート'; col = '#ffe9a8'; }
-  else { gatePending = { gateT: 1.5, boost: false }; txt = '🐢 出遅れた…！'; col = '#ff9d8a'; }
+  if (tier) { gatePending = { gateT: tier.gateT, boost: tier.boost }; txt = tier.txt; col = tier.col; }
+  else { gatePending = { gateT: GATE_LATE_T, boost: false }; txt = '🐢 出遅れた…！'; col = '#ff9d8a'; }
   const gr = $('gateResult');
   gr.textContent = txt; gr.style.color = col;
-  sfx(err <= 0.15 ? 'beep' : 'click');
+  sfx(err <= GATE_TIERS[1].err ? 'beep' : 'click');
   /* タイミング合わせ中は自分の判定をサーバーへ送る（フェーズ35）。
      サーバーは全員分が揃った時点でカウントダウンを始める。合わせ中は
      結果表示のまま UI を残し、入力待ち状況（gateWait）を見せる。 */
@@ -4523,6 +4743,23 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
         owner: roomState ? roomState.owner : null, distance: roomState ? roomState.distance : null,
       };
     },
+    // 検証用（フェーズ40）: ゲート難易度定数・開始ボタンの固定表示・部屋賭け/モードの状態
+    phase40Probe: () => {
+      const rectOf = id => { const e = $(id); if (!e) return null; const b = e.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), height: Math.round(b.height) }; };
+      return {
+        gate: { periodMs: GATE_PERIOD_MS, tiers: GATE_TIERS.map(t => ({ err: t.err, gateT: t.gateT, boost: t.boost })), lateT: GATE_LATE_T },
+        wbh: getComputedStyle(document.documentElement).getPropertyValue('--wbh'),
+        walletBar: rectOf('walletBar'),
+        btnSoloStart: rectOf('btnSoloStart'), btnBetStart: rectOf('btnBetStart'), btnReady: rectOf('btnReady'),
+        soloPanelHidden: $('soloPanel').classList.contains('hidden'),
+        betCardHidden: $('lobbyBetCard').classList.contains('hidden'),
+        dissolveHidden: $('btnDissolve').classList.contains('hidden'),
+        modeChips: [...document.querySelectorAll('#lobbyModeChips button')].map(b => ({ betmode: b.dataset.betmode, sel: b.classList.contains('sel'), disabled: b.disabled })),
+        modeNote: $('lobbyModeNote').textContent,
+        room: roomState ? { betMode: roomState.betMode, fieldVersion: roomState.fieldVersion, fieldLen: (roomState.field || []).length, bets: roomState.bets || [], players: roomState.players.map(p => ({ nickname: p.nickname, betDone: p.betDone, betSkip: p.betSkip, ready: p.ready })) } : null,
+        rbState: { ...rbState },
+      };
+    },
     // 検証用（フェーズ35）: ゲートタイミング合わせフェーズの状態
     gateProbe: () => ({
       gatePhase, gatePressed, gatePending: gatePending ? { ...gatePending } : null,
@@ -5320,9 +5557,10 @@ function showResults(m) {
   $('guideBar').classList.remove('on'); // 推奨バーも同様（フェーズ39）
   sfx('goal');
   lastStandings = standings;
-  lastBetResult = m.betResult || null;
+  // 部屋賭け（フェーズ40）: 自分の精算結果は観戦と同じカードで見せ、他人の分は別カードに並べる
+  lastBetResult = m.betResult || (m.betResults && m.betResults[myName]) || null;
   const meta = m.meta || {};
-  const isWatch = meta.mode === 'watch' || !!lastBetResult;
+  const isWatch = meta.mode === 'watch';
   const me = standings.find(x => x.nickname === myName);
   // 写真判定: 隣り合う2頭の差が PHOTO_GAP_SEC 未満（先頭争い or 自分が絡む場合）
   let photoPair = null, photoDiff = 0;
@@ -5348,6 +5586,15 @@ function showResults(m) {
         : `😢 はずれ… ${br.picks.join('・')}（賭け金 ${fmtG(br.stake)}G）`;
       profile.balance = br.balance;
     } else wc.classList.add('hidden');
+    /* 部屋賭け: 他のメンバーの精算結果（フェーズ40） */
+    const rbc = $('roomBetCard');
+    const otherBets = m.betResults ? Object.entries(m.betResults).filter(([nick]) => nick !== myName) : [];
+    if (otherBets.length) {
+      rbc.classList.remove('hidden');
+      rbc.innerHTML = '🎫 みんなの賭け結果<br>' + otherBets.map(([nick, br]) => br.won
+        ? `🎉 ${nick}: 的中！ ${br.picks.join('・')} ／ 払戻 <b>${fmtG(br.payout)}G</b>（賭け金 ${fmtG(br.stake)}G × ${br.odds}倍）`
+        : `😢 ${nick}: はずれ… ${br.picks.join('・')}（賭け金 ${fmtG(br.stake)}G）`).join('<br>');
+    } else rbc.classList.add('hidden');
     $('photoResult').textContent = photoPair ? `📸 写真判定: ${photoPair[0].horseName} と ${photoPair[1].horseName} は${marginTerm(photoDiff)}` : '';
     /* 降着表示（フェーズ39でNPCにも同じ形式で出す）: 自分が降着した場合は
        従来の文言、NPCが降着した場合は対象馬を並べて表示する。NPCの反則は
