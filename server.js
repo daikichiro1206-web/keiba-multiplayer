@@ -20,7 +20,7 @@ const CAT = require('./catalog');
    混在状態のまま公開され、1200m指定が旧カタログの距離リストに無く黙って2000mに
    化けた。/health と認証応答でこの値を返し、クライアントが不一致を検出して
    画面に警告を出すことで、混在デプロイを即座に可視化する。 */
-const BUILD_VERSION = 'phase41';
+const BUILD_VERSION = 'phase42';
 /* 距離の受理: 数値化してから判定する（文字列 "1200" 等の型違いを黙って
    2000m に化けさせない）。不正値のフォールバック時はログに残す。 */
 function validDistance(v) {
@@ -619,7 +619,8 @@ function addMember(room, nickname, ws) {
   let m = room.members.get(nickname);
   if (!m) {
     m = { nickname, ws, horseId: players[nickname].unlocked[0], ready: false,
-          dist: 0, lane: room.members.size, speed: 0, finished: false, finishAt: null, place: null, lastPosAt: 0,
+          dist: 0, distV: 0, posPrevAt: 0, posPrevDist: 0, // ゴール時刻補間用の受理軌跡（フェーズ42）
+          lane: room.members.size, speed: 0, finished: false, finishAt: null, place: null, lastPosAt: 0,
           fouls: 0, finishClock: null, dayForm: 1,
           gateDone: false, gateResult: null, // タイミング合わせの入力状態（フェーズ35）
           betDone: false, betSkip: false }; // 部屋賭けの決定状態（フェーズ40）: 賭けた / 賭けない宣言
@@ -1167,7 +1168,7 @@ function buildField(room) {
   }
   let i = 0;
   for (const m of room.members.values()) {
-    m.lane = i++; m.dist = 0; m.speed = 0; m.finished = false; m.finishAt = null;
+    m.lane = i++; m.dist = 0; m.distV = 0; m.posPrevAt = 0; m.posPrevDist = 0; m.speed = 0; m.finished = false; m.finishAt = null;
     m.fouls = 0; m.finishClock = null;
     m.dayForm = 1 + (Math.random() - 0.5) * 0.007; // 人間にも当日の調子を抽選（クライアントが自馬分を受け取る）
     m.jockey = m.nickname;
@@ -1222,7 +1223,7 @@ function startRace(room) {
   room.state = 'racing';
   room.paceHeat = 0; room.raceClock = 0; // 全体ペース判定（1人用 paceHeat）をリセット
   const now0 = Date.now();
-  for (const m of room.members.values()) { m.lastPosAt = now0; m.dist = 0; m.speed = 0; }
+  for (const m of room.members.values()) { m.lastPosAt = now0; m.dist = 0; m.speed = 0; m.distV = 0; m.posPrevAt = now0; m.posPrevDist = 0; } // 補間始点は発走時点・距離0（フェーズ42）
   broadcast(room, { type: 'raceStart', field: fieldList(room), meta: raceMeta(room) });
   let last = Date.now();
   room.tickTimer = setInterval(() => {
@@ -1530,7 +1531,7 @@ function resetRoomToLobby(room) {
   room.state = 'lobby'; room.results = null; room.firstFinishAt = null;
   room.betIds = {}; // 部屋賭けは finishRace で精算済み。念のため空にしておく
   for (const m of room.members.values()) {
-    m.ready = false; m.finished = false; m.dist = 0; m.speed = 0; m.finishAt = null; m.finishClock = null;
+    m.ready = false; m.finished = false; m.dist = 0; m.distV = 0; m.posPrevAt = 0; m.posPrevDist = 0; m.speed = 0; m.finishAt = null; m.finishClock = null;
     m.gateDone = false; m.gateResult = null; // タイミング合わせの状態もリセット（フェーズ35）
     m.betDone = false; m.betSkip = false; // 部屋賭けの決定も未定に戻す（フェーズ40）
   }
@@ -1852,20 +1853,37 @@ wss.on('connection', ws => {
         // の範囲でのみ受理し、超えた分は切り捨てて補正する。ゴール到達は
         // サーバーが検証した距離が TRACK_LEN に達した時点でサーバー側が判定する。
         // クライアント申告のゴール通知は存在せず、ここが唯一のゴール判定経路。
+        /* フェーズ42: ゴール時刻の補間（NPCと同方式に統一）。
+           従来は「距離が raceLen に達した pos の受信時刻」そのものを finishClock
+           にしていたため、送信量子化（50ms）＋tick滞留＋通信遅延ぶん（実測
+           +0.12〜0.2秒）だけ人間が系統的に不利だった。NPC はティック内で
+           「跨いだ距離 ÷ 速度」だけ時刻を巻き戻して確定している（誤差<0.01秒）。
+           人間も、前回受理点（posPrevAt/posPrevDist）と今回受理点の2点から
+           raceLen 跨ぎ時刻を線形補間して確定する。受理距離は raceLen で
+           クランプした member.dist とは別に、クランプ前の仮想距離 distV で
+           追跡する（クライアントはゴール後も走り抜けて距離が伸びる申告を
+           送るため、跨ぎ区間の両端が実距離で得られる）。検証上限
+           （MAX_SPEED × dt + POS_JITTER_M）は従来どおり distV の増分にも
+           適用されるので、補間で得られる時刻は「受理済み軌跡が raceLen を
+           跨いだ瞬間」から外れることはない。 */
         if (!room || room.state !== 'racing' || !member || member.finished) break;
         const now = Date.now();
         const dt = Math.max(0, (now - (member.lastPosAt || now)) / 1000);
         member.lastPosAt = now;
         const raceLen = room.raceDist || 2000;
         const reported = Number(msg.dist);
+        // 前回受理点（補間の始点）。未初期化なら今回点で代用＝補間不能として扱う
+        const prevAt = Number.isFinite(member.posPrevAt) ? member.posPrevAt : now;
+        const prevDistV = Number.isFinite(member.posPrevDist) ? member.posPrevDist : (member.distV || 0);
         if (Number.isFinite(reported)) {
-          const target = Math.min(raceLen, Math.max(0, reported));
-          const delta = target - member.dist;
+          if (!Number.isFinite(member.distV)) member.distV = member.dist || 0;
+          const delta = Math.max(0, reported) - member.distV;
           if (delta > 0) {
             const accepted = Math.min(delta, MAX_SPEED * dt + POS_JITTER_M);
-            member.dist += accepted;
+            member.distV += accepted;
             if (dt > 0.01) member.speed = Math.min(MAX_SPEED, accepted / dt); // 速度はサーバー算出値を使う
           }
+          member.dist = Math.min(raceLen, member.distV);
         }
         const lane = Number(msg.lane);
         if (Number.isFinite(lane)) member.lane = Math.min(FIELD_SIZE - 1, Math.max(0, lane));
@@ -1875,10 +1893,22 @@ wss.on('connection', ws => {
         if (member.dist >= raceLen) {
           member.dist = raceLen;
           member.finished = true;
-          member.finishAt = now; // サーバー時刻で確定
-          member.finishClock = (now - room.raceStartAt) / 1000;
+          // 跨ぎ時刻の線形補間: 前回受理点→今回受理点の直線が raceLen と
+          // 交わる時刻。条件が揃わない場合（前点なし・同点・逆行）は従来
+          // どおり受信時刻で確定する（フォールバック）。
+          let crossAt = now;
+          const distVNow = Number.isFinite(member.distV) ? member.distV : raceLen;
+          if (prevAt < now && prevDistV < raceLen && distVNow > prevDistV) {
+            const frac = (raceLen - prevDistV) / (distVNow - prevDistV);
+            if (frac >= 0 && frac <= 1) crossAt = prevAt + frac * (now - prevAt);
+          }
+          member.finishClock = Math.max(0, (crossAt - room.raceStartAt) / 1000);
+          member.finishAt = room.raceStartAt + member.finishClock * 1000; // NPCと同形式
           broadcast(room, { type: 'runnerFinished', nickname: member.nickname, t: Math.round(member.finishClock * 1000) / 1000 });
         }
+        // 今回受理点を次回の補間始点として保存（完走後は pos を受理しないため実質最終点）
+        member.posPrevAt = now;
+        member.posPrevDist = Number.isFinite(member.distV) ? member.distV : member.dist;
         break;
       }
       case 'backToLobby': {
