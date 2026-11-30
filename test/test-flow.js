@@ -440,7 +440,8 @@ async function main() {
 
     console.log('— ゲートタイミング合わせ: タイムアウト自動確定（フェーズ35） —');
     // Bが最後まで入力しなくても、制限時間（テスト環境では2.5秒）で
-    // 「ふつう（gateT 0.8）」として自動確定し、発走まで進むことを確認する。
+    // 「ふつう（gateT 0.5）」として自動確定し、発走まで進むことを確認する
+    // （フェーズ40: クライアント判定の易化に合わせ、ふつう の gateT は 0.8→0.5）。
     const ca3 = await connect(a.token);
     const cb3 = await connect(b.token);
     await ca3.waitFor('welcome'); await cb3.waitFor('welcome');
@@ -460,8 +461,8 @@ async function main() {
     const gB3 = cdT.gate && cdT.gate['テストB' + stamp];
     ok(gA3 && gA3.gateT === 0 && gA3.boost === true && gA3.auto === false,
       'タイムアウト: 入力した本人の判定（パーフェクト＋ブースト）がそのまま確定');
-    ok(gB3 && gB3.gateT === 0.8 && gB3.boost === false && gB3.auto === true,
-      'タイムアウト: 未入力者は制限時間で「ふつう（0.8秒）」として自動確定');
+    ok(gB3 && gB3.gateT === 0.5 && gB3.boost === false && gB3.auto === true,
+      'タイムアウト: 未入力者は制限時間で「ふつう（0.5秒）」として自動確定');
     await waitSince(ca3, tmA, 'raceStart', 10000);
     ok(true, 'タイムアウト: 自動確定のあと発走する（部屋が止まらない）');
     ca3.ws.close(); cb3.ws.close();
@@ -505,6 +506,126 @@ async function main() {
     await waitSince(cb4, emB, 'results', 90000);
     ok(rdA.meta && rdA.meta.distance === 1200 && rdA.standings.length === 18, '距離変更: 変更後の1200mでレースが完走し結果が返る');
     ca4.ws.close(); cb4.ws.close();
+
+    { // フェーズ40ブロックは独立スコープ（後段テストとの変数名衝突回避）
+    console.log('— 部屋モードと部屋賭け（フェーズ40） —');
+    // 賭けるモード: ロビーで出走表（18頭）が確定し、全員（出走者含む）が
+    // レース前に賭けられる。全員が「賭ける/賭けない」を決めるまで発走しない。
+    // 出走表が変わる操作（入退室・馬変更・モード切替・解散）は未精算の賭けを
+    // 全額返金する。レースだけモードでは賭けAPIは無効。
+    const profOf = async token => {
+      const r = await fetch(BASE + '/api/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
+      return (await r.json()).profile;
+    };
+    const ca6 = await connect(a.token);
+    const cb6 = await connect(b.token);
+    await ca6.waitFor('welcome'); await cb6.waitFor('welcome');
+    send(ca6, { type: 'createRoom', distance: 1200 });
+    const p40Room = await ca6.waitFor('room');
+    ok(p40Room.room.betMode === false, '部屋モード: デフォルトは「レースだけモード」');
+    ok(Array.isArray(p40Room.room.field) && p40Room.room.field.length === 18, '部屋賭け: ロビーの時点で出走表18頭が確定・配信される');
+    send(cb6, { type: 'joinRoom', code: p40Room.room.code });
+    await cb6.waitFor('room');
+    // レースだけモードでは roomBet は拒否され、残高も動かない
+    const balAStart = (await profOf(a.token)).balance;
+    const ngMark = ca6.inbox.length;
+    send(ca6, { type: 'roomBet', betType: 'win', picks: [p40Room.room.field[0].nickname], stake: 100 });
+    const ngErr = await waitSince(ca6, ngMark, 'error', 5000);
+    ok(/賭けられません/.test(ngErr.message || ''), '部屋賭け: レースだけモードでは賭けが拒否される');
+    ok((await profOf(a.token)).balance === balAStart, '部屋賭け: 拒否された賭けで残高は動かない');
+    // ゲストはモードを切り替えられない。ホストが切り替えると全員に反映される
+    const gmB = cb6.inbox.length;
+    send(cb6, { type: 'setBetMode', betMode: true });
+    const gmErr = await waitSince(cb6, gmB, 'error', 5000);
+    ok(/ホストだけ/.test(gmErr.message || ''), '部屋モード: ゲストのモード切替は拒否される');
+    const smA = ca6.inbox.length, smB = cb6.inbox.length;
+    send(ca6, { type: 'setBetMode', betMode: true });
+    const roomBetModeA = await waitRoomWhere(ca6, smA, r => r.betMode === true);
+    await waitRoomWhere(cb6, smB, r => r.betMode === true);
+    ok(roomBetModeA.room.field.length === 18, '部屋モード: 賭けるモードに切替後も出走表18頭が配信される');
+    // Aが自分の出走馬にも賭けられる（出走者の自馬賭け可）。Bは「賭けない」
+    const fieldNow = roomBetModeA.room.field;
+    const balABefore = (await profOf(a.token)).balance;
+    const balBBefore = (await profOf(b.token)).balance;
+    const myEntry = fieldNow.find(f => f.nickname === 'テストA' + stamp);
+    ok(!!myEntry, '部屋賭け: 出走表に自分の馬がいる');
+    const betMark = ca6.inbox.length;
+    send(ca6, { type: 'roomBet', betType: 'win', picks: [myEntry.nickname], stake: 300 });
+    const betOk = await waitSince(ca6, betMark, 'roomBetOk', 5000);
+    ok(betOk.balance === balABefore - 300 && betOk.bet.odds > 0, '部屋賭け: 自分の馬への単勝300Gを購入できる（残高が引かれる）');
+    const dupMark = ca6.inbox.length;
+    send(ca6, { type: 'roomBet', betType: 'win', picks: [myEntry.nickname], stake: 100 });
+    const dupErr = await waitSince(ca6, dupMark, 'error', 5000);
+    ok(/すでに賭けています/.test(dupErr.message || ''), '部屋賭け: 1レース1点まで（二重購入は拒否）');
+    const roomWithBet = await waitRoomWhere(ca6, betMark, r => (r.bets || []).length === 1);
+    ok(roomWithBet.room.players.find(p => p.nickname === 'テストA' + stamp).betDone === true, '部屋賭け: 購入すると本人の賭け済みフラグが全員に配信される');
+    // 両者 ready でも、Bが賭けを決めるまでは発走しない
+    const stA = ca6.inbox.length, stB = cb6.inbox.length;
+    send(ca6, { type: 'ready', ready: true });
+    send(cb6, { type: 'ready', ready: true });
+    await wait(1000);
+    ok(!ca6.inbox.slice(stA).some(m => m.type === 'gateTiming') && !cb6.inbox.slice(stB).some(m => m.type === 'gateTiming'),
+      '部屋賭け: 全員readyでも、賭け未決定のメンバーがいれば発走しない');
+    send(cb6, { type: 'roomBetSkip', skip: true });
+    await waitSince(ca6, stA, 'gateTiming', 10000);
+    await waitSince(cb6, stB, 'gateTiming', 10000);
+    ok(true, '部屋賭け: 全員が賭ける/賭けないを決めるとタイミング合わせへ進む');
+    send(ca6, { type: 'gateInput', gateT: 0.5, boost: false });
+    send(cb6, { type: 'gateInput', gateT: 0.5, boost: false });
+    const cd40 = await waitSince(ca6, stA, 'countdown', 10000);
+    ok(cd40.field.map(f => f.horseName).join('|') === fieldNow.map(f => f.horseName).join('|'),
+      '部屋賭け: レースの出走表はロビーで賭けた出走表と完全一致する');
+    await waitSince(ca6, stA, 'raceStart', 10000);
+    await Promise.all([driveToFinish(ca6, 1200), driveToFinish(cb6, 1200)]);
+    const [res40A, res40B] = await Promise.all([
+      waitSince(ca6, stA, 'results', 90000),
+      waitSince(cb6, stB, 'results', 90000),
+    ]);
+    const brA = res40A.betResults && res40A.betResults['テストA' + stamp];
+    ok(!!brA && typeof brA.won === 'boolean' && brA.stake === 300, '部屋賭け: 結果に自分の精算（betResults）が同梱される');
+    const expectPayout = brA.won ? Math.floor(300 * brA.odds * (res40A.meta.grade === 'g1' ? 1.5 : 1)) : 0;
+    ok(brA.payout === expectPayout, `部屋賭け: 払戻の計算が観戦賭けと同じ（${brA.won ? '的中' : '不的中'}・払戻 ${brA.payout}G）`);
+    ok(res40B.betResults && res40B.betResults['テストA' + stamp] && res40B.betResults['テストA' + stamp].payout === brA.payout,
+      '部屋賭け: 他のメンバーの精算結果も全員に配信される（友達の賭けが見える）');
+    const prizeA = res40A.standings.find(s => s.nickname === 'テストA' + stamp).prize || 0;
+    const prizeB = res40A.standings.find(s => s.nickname === 'テストB' + stamp).prize || 0;
+    ok((await profOf(a.token)).balance === balABefore - 300 + prizeA + brA.payout,
+      '部屋賭け: Aの残高 = 賭け前 − 賭け金 + 賞金 + 払戻（二重精算なし）');
+    ok((await profOf(b.token)).balance === balBBefore + prizeB,
+      '部屋賭け: 「賭けない」を選んだBの残高は賞金のみ増える');
+    // 出走表が変わる操作（馬変更）で未精算の賭けは全額返金される
+    const bkA = ca6.inbox.length, bkB = cb6.inbox.length;
+    send(ca6, { type: 'backToLobby' });
+    const roomBack = await waitRoomWhere(ca6, bkA, r => r.state === 'lobby' && r.betMode === true);
+    const balA2 = (await profOf(a.token)).balance;
+    const bet2Mark = ca6.inbox.length;
+    send(ca6, { type: 'roomBet', betType: 'win', picks: [roomBack.room.field[0].nickname], stake: 300 });
+    await waitSince(ca6, bet2Mark, 'roomBetOk', 5000);
+    ok((await profOf(a.token)).balance === balA2 - 300, '部屋賭け: 再戦ロビーでも賭け直せる');
+    const bCur = roomBack.room.players.find(p => p.nickname === 'テストB' + stamp);
+    const bOther = b.profile.unlocked.find(id => id !== bCur.horseId);
+    const rfB = cb6.inbox.length;
+    send(cb6, { type: 'selectHorse', horseId: bOther });
+    const roomRefunded = await waitRoomWhere(ca6, bet2Mark, r => (r.bets || []).length === 0);
+    ok(roomRefunded.room.fieldVersion > roomBack.room.fieldVersion, '部屋賭け: 馬変更で出走表が引き直される（fieldVersion更新）');
+    ok((await profOf(a.token)).balance === balA2, '部屋賭け: 出走表が変わると未精算の賭けは全額返金される');
+    await waitRoomWhere(cb6, rfB, r => (r.bets || []).length === 0);
+    // 解散: ゲストは解散できない。ホストが解散すると全員に通知され部屋が消える
+    const dsB = cb6.inbox.length;
+    send(cb6, { type: 'dissolveRoom' });
+    const dsErr = await waitSince(cb6, dsB, 'error', 5000);
+    ok(/ホストだけ/.test(dsErr.message || ''), '解散: ゲストの解散は拒否される');
+    const dsA = ca6.inbox.length, dsB2 = cb6.inbox.length;
+    send(ca6, { type: 'dissolveRoom' });
+    const disA = await waitSince(ca6, dsA, 'roomDissolved', 5000);
+    const disB = await waitSince(cb6, dsB2, 'roomDissolved', 5000);
+    ok(disA.code === p40Room.room.code && disB.code === p40Room.room.code, '解散: ホスト・ゲスト両方に解散が通知される');
+    const rejoinMark = cb6.inbox.length;
+    send(cb6, { type: 'joinRoom', code: p40Room.room.code });
+    const rejoinErr = await waitSince(cb6, rejoinMark, 'error', 5000);
+    ok(/部屋が見つかりません/.test(rejoinErr.message || ''), '解散: 解散した部屋にはもう入れない');
+    ca6.ws.close(); cb6.ws.close();
+    }
 
     console.log('— ソロモード フロー —');
     const s = await auth('テストS' + stamp, 'pass-s');
