@@ -213,6 +213,8 @@
     #watchExit { position:absolute; left:12px; top:120px; z-index:9; display:none; background:rgba(10,18,28,.78); color:#fff; border:1px solid rgba(255,255,255,.3); padding:10px 14px; font-size:13.5px; }
     #replayBar { position:absolute; left:50%; bottom:calc(96px + env(safe-area-inset-bottom)); transform:translateX(-50%); display:none; gap:8px; z-index:9; background:rgba(10,18,28,.7); padding:6px; border-radius:999px; }
     #replayBar button { border-radius:999px; padding:7px 14px; font-size:13px; background:rgba(255,255,255,.16); color:#eaf4ff; border:1px solid rgba(255,255,255,.25); }
+    /* フェーズ41: リプレイ中のカメラ操作ヒント（replayBar の下に小さく出す。操作の邪魔をしないよう pointer-events:none） */
+    #replayHint { position:absolute; left:50%; bottom:calc(58px + env(safe-area-inset-bottom)); transform:translateX(-50%); display:none; z-index:9; background:rgba(10,18,28,.55); color:#cfe6ff; font-size:11.5px; padding:3px 12px; border-radius:999px; white-space:nowrap; pointer-events:none; }
     .bet-tabs { display:flex; gap:6px; flex-wrap:wrap; margin:10px 0; }
     .bet-tabs button { flex:1 1 30%; padding:9px 4px; font-size:13.5px; border-radius:10px; background:#f3ead2; color:#6b5410; border:2px solid #e3d3a4; }
     .bet-tabs button.on { background:#ffd75e; border-color:#d9a92c; color:#4a3803; }
@@ -475,8 +477,10 @@
   </div>
   <div id="replayBar">
     <button id="btnReplaySpeed">▶ 1倍速</button>
+    <button id="btnReplayCamAuto" style="display:none">📷 自動カメラに戻す</button>
     <button id="btnReplayExit">リプレイ終了</button>
   </div>
+  <div id="replayHint">🖐 ドラッグでカメラ移動 ・ ピンチ／ホイールでズーム</div>
   <div id="goalFlash"><div id="goalFlashMain"></div><div id="goalFlashSub"></div></div>
   <div id="lookBar">
     <button class="lookbtn" id="btnLookL" type="button">👀◀ 左を見る</button>
@@ -602,7 +606,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase40';
+const CLIENT_BUILD = 'phase41';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -2929,6 +2933,7 @@ function initThree() {
   renderer.toneMappingExposure = 1.08; // フェーズ22: 「黒っぽく濃い・硬い」との再評価を受け、影側を持ち上げて柔らかくする方向で再調整（下記の光も連動。白飛びを避けるため小幅）
   $('raceWrap').appendChild(renderer.domElement);
   bindDragLook(renderer.domElement);
+  bindReplayCamControls(renderer.domElement); // フェーズ41: リプレイ中のドラッグ/ピンチ/ホイール
   // 空: グラデーションドーム＋太陽（フェーズ29で作り替え。雲なしは従来どおり）
   // 地平線の柔らかいオレンジ → 上空の水色。全体の明るさは昼主体を維持する。
   // 太陽は円盤＋多層グローを同じシェーダーで描く（ポストプロセスなしで軽い）。
@@ -3050,6 +3055,14 @@ let finishTimes = new Map(); // nickname -> サーバー確定ゴール時刻(�
 let flashDone = false, photoShownAt = 0, photoActive = false;
 let replayFrames = [], replayAcc = 0, replayOrder = [];
 let replayMode = false, replayT = 0, replaySpeed = 1, replayLast = 0;
+/* フェーズ41: リプレイカメラの手動操作。既定は自動（従来のシネマティック
+   カメラ）。ドラッグ/ピンチ/ホイールで手動に切り替わり、追尾対象（僅差=
+   2頭の中点、それ以外=先頭）を中心にオービットする。角度の定義は観戦の
+   自由カメラ（freeYaw/freePitch）と同方式（ワールド方位＋仰角＋距離）。 */
+let replayCamManual = false;
+let replayCamYaw = 0.7, replayCamPitch = 0.62, replayCamDist = 19;
+let replayFocusPt = null; // 直近フレームの追尾対象 {x, z}（手動化時の初期角度の算出に使う）
+const REPLAY_CAM_DIST_MIN = 6, REPLAY_CAM_DIST_MAX = 60;
 /* フェーズ28: 僅差リプレイ（1着-2着が僅差のときだけの特別演出つきリプレイ）。
    写真判定の閾値（1人用から移植した既存仕様）。ゴール演出 flashCheck と
    結果画面 showResults の写真判定もこの定数を使う。 */
@@ -3849,6 +3862,11 @@ function replayFrameAt(t) {
 function startReplay() {
   if (replayFrames.length < 10) return;
   replayMode = true; replayT = 0; replaySpeed = 1;
+  /* フェーズ41: リプレイは常に自動カメラから始める */
+  replayCamManual = false; replayFocusPt = null;
+  $('btnReplayCamAuto').style.display = 'none';
+  $('replayHint').style.display = 'block';
+  $('photoUI').style.pointerEvents = ''; // 写真表示用の透過指定が残っていたら戻す
   $('btnReplaySpeed').textContent = '▶ 1倍速';
   $('screenResult').classList.add('hidden');
   $('raceWrap').classList.remove('hidden');
@@ -3862,6 +3880,11 @@ function startReplay() {
 function endReplay() {
   replayMode = false;
   closeMode = false; closePhase = 'run';
+  /* フェーズ41: 手動カメラとヒントも畳む */
+  replayCamManual = false; replayFocusPt = null;
+  $('btnReplayCamAuto').style.display = 'none';
+  $('replayHint').style.display = 'none';
+  $('photoUI').style.pointerEvents = ''; // 写真表示中の透過指定を戻す
   $('replayBar').style.display = 'none';
   $('photoUI').style.display = 'none';
   $('photoTitle').textContent = '📸 写真判定中…';
@@ -3877,6 +3900,95 @@ $('btnReplaySpeed').addEventListener('click', () => {
   replaySpeed = replaySpeed === 1 ? 2 : replaySpeed === 2 ? 4 : 1;
   $('btnReplaySpeed').textContent = `▶ ${replaySpeed}倍速`;
 });
+$('btnReplayCamAuto').addEventListener('click', () => { setReplayCamManual(false); sfx('click'); });
+
+/* ---------- リプレイカメラの手動操作（フェーズ41） ----------
+   既定は自動カメラ。キャンバスへのドラッグ（1本指/マウス）で方位・仰角、
+   ピンチ（2本指）とホイールで距離を変え、操作した瞬間に手動へ切り替わる。
+   手動化の瞬間は、その時点の自動カメラ位置から球面座標を逆算して初期化
+   するので、視点が飛ばない。追尾対象は自動カメラと同じ（僅差=2頭の
+   中点、それ以外=先頭）で、対象が移動しても中心に捉え続ける。 */
+/* 僅差リプレイの追尾対象: 2頭の中点（closeCamera と同じ点） */
+function closeFocusPoint(fr) {
+  const wi = replayOrder.indexOf(closeInfo.first.nickname);
+  const si = replayOrder.indexOf(closeInfo.second.nickname);
+  const a = trackPoint(fr.d[wi], fr.l[wi]), b = trackPoint(fr.d[si], fr.l[si]);
+  return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+}
+/* 通常リプレイの追尾対象: 先頭の馬の位置 */
+function replayLeaderPoint(fr) {
+  let li = 0; fr.d.forEach((v, i) => { if (v > fr.d[li]) li = i; });
+  return trackPoint(fr.d[li], fr.l[li]);
+}
+/* 手動/自動の切替。手動化のときは現在のカメラ位置から yaw/pitch/dist を
+   逆算して引き継ぐ（自動→手動で画面が跳ねない）。 */
+function setReplayCamManual(on) {
+  if (on && !replayCamManual && replayFocusPt && camera) {
+    const ox = camera.position.x - replayFocusPt.x;
+    const oy = camera.position.y - 1.2;
+    const oz = camera.position.z - replayFocusPt.z;
+    replayCamDist = clamp(Math.hypot(ox, oy, oz), REPLAY_CAM_DIST_MIN, REPLAY_CAM_DIST_MAX);
+    replayCamPitch = clamp(Math.asin(clamp(oy / Math.max(1, replayCamDist), -1, 1)), 0.06, 1.25);
+    replayCamYaw = Math.atan2(-ox, -oz);
+  }
+  replayCamManual = on;
+  $('btnReplayCamAuto').style.display = on ? '' : 'none';
+}
+/* 手動オービットカメラを追尾対象 fp に適用する（観戦の自由カメラと同式） */
+function applyReplayOrbit(fp) {
+  const hd = Math.cos(replayCamPitch) * replayCamDist;
+  camera.position.set(
+    fp.x - Math.sin(replayCamYaw) * hd,
+    Math.max(1.0, 1.2 + Math.sin(replayCamPitch) * replayCamDist),
+    fp.z - Math.cos(replayCamYaw) * hd);
+  camera.lookAt(fp.x, 1.2, fp.z);
+  const f = closeMode ? 55 : 58;
+  if (camera.fov !== f) { camera.fov = f; camera.updateProjectionMatrix(); }
+}
+/* キャンバス入力: リプレイ中だけ有効。レース中の見回しドラッグ
+   （bindDragLook）は racing 中のみ作用するので競合しない。replayBar 等の
+   ボタンはキャンバス外の要素なので、クリックがドラッグに化けることもない。 */
+function bindReplayCamControls(el) {
+  const pts = new Map(); // pointerId -> {x, y}
+  let pinchD = 0;
+  el.addEventListener('pointerdown', e => {
+    if (!replayMode) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) {
+      const v = [...pts.values()];
+      pinchD = Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y);
+    }
+  });
+  el.addEventListener('pointermove', e => {
+    if (!replayMode || !pts.has(e.pointerId)) return;
+    const prev = pts.get(e.pointerId);
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) {
+      if (dx === 0 && dy === 0) return; // 単なるタップでは手動化しない
+      if (!replayCamManual) setReplayCamManual(true);
+      replayCamYaw -= dx * 0.008;   // 観戦の自由カメラと同じ感度
+      replayCamPitch = clamp(replayCamPitch + dy * 0.005, 0.06, 1.25);
+    } else if (pts.size === 2) {
+      const v = [...pts.values()];
+      const d = Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y);
+      if (pinchD > 0 && d > 0) {
+        if (!replayCamManual) setReplayCamManual(true);
+        replayCamDist = clamp(replayCamDist * pinchD / d, REPLAY_CAM_DIST_MIN, REPLAY_CAM_DIST_MAX);
+      }
+      pinchD = d;
+    }
+  });
+  const release = e => { pts.delete(e.pointerId); if (pts.size < 2) pinchD = 0; };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+  el.addEventListener('wheel', e => {
+    if (!replayMode) return;
+    e.preventDefault();
+    if (!replayCamManual) setReplayCamManual(true);
+    replayCamDist = clamp(replayCamDist * (1 + e.deltaY * 0.001), REPLAY_CAM_DIST_MIN, REPLAY_CAM_DIST_MAX);
+  }, { passive: false });
+}
 
 /* ---------- 僅差リプレイ（フェーズ28） ----------
    判定は純粋関数 closeFinishOf（結果の standings だけから決める）。
@@ -3964,6 +4076,11 @@ function onCloseFreeze() {
 function showClosePhoto() {
   $('photoTitle').textContent = `📸 写真判定 ― ${closeInfo.term}`;
   $('photoUI').style.display = 'flex';
+  /* フェーズ41: 全面オーバーレイのままだと写真表示中のドラッグが
+     キャンバスに届かず手動カメラが効かないため、リプレイの写真表示中
+     だけクリック透過にする（実レース側の写真判定 flashCheck は不変）。
+     endReplay / startReplay で元に戻す。 */
+  $('photoUI').style.pointerEvents = 'none';
   drawPhotoFinish([closeInfo.first, closeInfo.second].map(p => ({ horseName: p.horseName, horseId: p.horseId })), closeInfo.gap);
   const cm = $('commentary'); cm.classList.remove('big'); cm.style.display = 'none';
 }
@@ -4052,12 +4169,18 @@ function replayLoop(now) {
       anim.mixer.update(dt * (0.25 + clamp(estSpd / 17, 0, 1.15) * 1.0) * spd);
     }
   });
-  if (closeMode) {
+  /* フェーズ41: 追尾対象を記録し（手動化の初期化にも使う）、手動時は
+     自動カメラの代わりにオービットを適用する。スロー/フリーズ/写真の
+     フェーズ制御は replayT 側で完結しているため、カメラの手動化は
+     演出の時計に影響しない。 */
+  replayFocusPt = closeMode ? closeFocusPoint(frAdj) : replayLeaderPoint(frAdj);
+  if (replayCamManual) {
+    applyReplayOrbit(replayFocusPt);
+  } else if (closeMode) {
     closeCamera(frAdj); // 斜め上から2頭を見下ろすカメラ（全フェーズ共通・フェーズ35）
   } else {
     // 放送カメラで先頭を追う
-    let li = 0; fr.d.forEach((v, i) => { if (v > fr.d[li]) li = i; });
-    const lp = trackPoint(fr.d[li], adjL[li]);
+    const lp = replayFocusPt;
     const rx = -lp.dz, rz = lp.dx;
     camera.position.set(lp.x + rx * 13.5 - lp.dx * 3, 5.4, lp.z + rz * 13.5 - lp.dz * 3);
     camera.lookAt(lp.x + lp.dx * 5, 1.3, lp.z + lp.dz * 5);
@@ -4782,6 +4905,17 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
       caption: $('commentary').textContent, captionBig: $('commentary').classList.contains('big'),
       photoShown: $('photoUI').style.display === 'flex', photoTitle: $('photoTitle').textContent,
     }),
+    // 検証用（フェーズ41）: リプレイカメラ手動操作の状態
+    replayCamProbe: () => ({
+      replayMode, closeMode, manual: replayCamManual,
+      yaw: +replayCamYaw.toFixed(3), pitch: +replayCamPitch.toFixed(3), dist: +replayCamDist.toFixed(1),
+      focus: replayFocusPt ? { x: +replayFocusPt.x.toFixed(1), z: +replayFocusPt.z.toFixed(1) } : null,
+      camPos: camera ? { x: +camera.position.x.toFixed(1), y: +camera.position.y.toFixed(1), z: +camera.position.z.toFixed(1) } : null,
+      camFocusDist: (camera && replayFocusPt) ? +Math.hypot(camera.position.x - replayFocusPt.x, camera.position.z - replayFocusPt.z).toFixed(1) : null,
+      autoBtnShown: $('btnReplayCamAuto').style.display !== 'none',
+      hintShown: $('replayHint').style.display !== 'none',
+      hintText: $('replayHint').textContent,
+    }),
     // 検証用（フェーズ30）: 歓声の状態と、状況→レベルの純関数評価
     crowdProbe: () => ({
       active: !!crowd, target: crowd ? +crowd.target.toFixed(3) : null,
@@ -4850,6 +4984,8 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
       closeInfo = { gap: gapSec, term: marginTerm(gapSec), first: lastStandings[0], second: lastStandings[1], photo: gapSec < PHOTO_GAP_SEC };
       return startCloseReplay();
     },
+    // 検証用（フェーズ41）: 投入済みフレームで通常リプレイを開始する
+    replayStartDemo: () => { startReplay(); return replayMode; },
     // 検証用（フェーズ28）: 僅差リプレイ再生中にゴール手前へシークする
     // （ヘッドレス環境は rAF が極端に遅く、14秒ぶんの通常速区間を待てないため。
     // フェーズ遷移そのものは通常コードのまま通る）
