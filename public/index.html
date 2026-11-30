@@ -62,7 +62,8 @@
   .horseCard.owned { border-left:6px solid #66bb6a; }
   .horseCard.sel { border-color:#ffd54f; background:rgba(255,213,79,.14); }
   .horseCard .hn { font-weight:bold; font-size:14px; }
-  /* 未解放: カード全体を暗く沈ませ、価格バッジだけ金色で目立たせる（一目で区別できるように） */
+  .horseCard .favBtn { background:none; border:none; color:#ffd54f; font-size:16px; cursor:pointer; padding:0 2px; vertical-align:1px; }
+  /* 未所持: カード全体を暗く沈ませ、ガチャバッジだけ金色で目立たせる（一目で区別できるように） */
   .horseCard.locked { background:linear-gradient(180deg,rgba(8,12,16,.55),rgba(8,12,16,.75)); border:2px dashed rgba(255,255,255,.30); }
   .horseCard.locked.sel { border:2px solid #ffd54f; }
   .horseCard.locked .hn { color:#b0bec5; }
@@ -144,6 +145,8 @@
      出し入れでレイアウトは動かない（フェーズ21のガクガク対策と同方針） */
   #raceWrap #guide { position:absolute; left:50%; transform:translateX(-50%); bottom:192px; z-index:5; max-width:92vw; background:rgba(26,34,10,.87); border:1px solid rgba(190,242,100,.6); color:#eef7d8; border-radius:999px; padding:5px 16px; font-size:13px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; display:none; }
   #raceWrap #guide.on { display:block; }
+  #raceWrap #guideBar { position:absolute; left:50%; transform:translateX(-50%); bottom:234px; z-index:5; max-width:94vw; background:rgba(10,26,34,.88); border:1px solid rgba(125,211,252,.65); color:#e0f2fe; border-radius:12px; padding:6px 14px; font-size:13.5px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; display:none; }
+  #raceWrap #guideBar.on { display:block; }
   #raceWrap #goalFlash { position:absolute; left:50%; top:38%; transform:translate(-50%,-50%) scale(.82); z-index:9; text-align:center; pointer-events:none; opacity:0; transition:opacity .18s ease,transform .18s ease; text-shadow:0 4px 0 rgba(0,0,0,.45),0 0 44px rgba(255,194,28,.55); }
   #raceWrap #goalFlash.on { opacity:1; transform:translate(-50%,-50%) scale(1); }
   #raceWrap #goalFlashMain { font-size:clamp(52px,15vw,104px); font-weight:900; line-height:1.05; color:var(--accent); white-space:nowrap; }
@@ -248,6 +251,7 @@
     #raceWrap .steer { width:52px; height:64px; font-size:20px; }
     #raceWrap #commentary { bottom:140px; font-size:11.5px; }
     #raceWrap #guide { bottom:180px; font-size:11.5px; }
+    #raceWrap #guideBar { bottom:216px; font-size:12px; }
     #raceWrap #lookBar { bottom:88px; }
     #raceWrap .lookbtn { font-size:11.5px; padding:5px 10px; min-height:36px; }
     #raceWrap #distBig { margin-top:6px; padding:5px 10px 16px; }
@@ -354,8 +358,14 @@
     </div>
     <div id="pkBars" style="margin-top:6px"></div>
     <div id="pkInfo" style="font-size:13px;margin-top:6px"></div>
-    <button id="pkUnlock" class="hidden" style="width:100%"></button>
+    <button id="pkFav" class="hidden" style="width:100%"></button>
     <button id="pkTrain" class="hidden" style="width:100%;margin-top:6px"></button>
+  </div>
+  <div class="card" id="gachaCard">
+    <div style="font-weight:800">🎰 名馬ガチャ</div>
+    <div id="gachaInfo" style="font-size:13px;margin-top:4px"></div>
+    <button id="pkGacha" style="width:100%;margin-top:8px"></button>
+    <div id="gachaResult" style="font-size:15px;font-weight:800;margin-top:8px"></div>
   </div>
   <div class="filterAxis" id="pkAxis"></div>
   <div class="filterVals" id="pkVals"></div>
@@ -386,6 +396,7 @@
   <div id="countdown" class="hidden"></div>
   <div id="commentary"></div>
   <div id="guide"></div>
+  <div id="guideBar"></div>
   <div id="camBar">
     <button data-cam="auto" class="on">📺 放送</button><button data-cam="leader">🏇 先頭集団</button><button data-cam="bet">🎫 買い目の馬</button><button data-cam="sky">🦅 上空</button><button data-cam="free">🎥 自由</button>
   </div>
@@ -525,7 +536,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase38';
+const CLIENT_BUILD = 'phase39';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -935,14 +946,17 @@ let pickerCtx = 'solo';           // 'solo' | 'lobby'
 let selectedHorseId = null;       // 詳細表示中（＝乗る馬。未解放は解放してから）
 let filterAxis = 'all', filterVal = null;
 const FILTER_AXES = [
-  ['all', 'すべて'], ['style', '脚質'], ['apt', '距離適性'], ['lock', '解放状態'], ['era', '世代'],
+  ['all', 'すべて'], ['style', '脚質'], ['apt', '距離適性'], ['lock', '所持状態'], ['fav', 'お気に入り'], ['era', '世代'],
 ];
 const FILTER_VALS = {
   style: [['nige', '逃げ'], ['senko', '先行'], ['sashi', '差し'], ['oikomi', '追込']],
   apt: [['0', '短距離'], ['1', 'マイル'], ['2', '中距離'], ['3', '長距離']],
-  lock: [['unlocked', '解放済み'], ['locked', '未解放']],
+  lock: [['unlocked', '所持済み'], ['locked', '未所持']],
+  fav: [['fav', '★ お気に入り']],
   era: [['pre90', '1990年代以前'], ['y00', '2000年代'], ['y10', '2010年代'], ['y20', '2020年代']],
 };
+const GACHA_COST = 1000; // サーバー server.js の GACHA_COST と同値にすること（フェーズ39）
+const isFav = id => !!(profile && Array.isArray(profile.favorites) && profile.favorites.includes(id));
 const ERA_LABEL = { pre90: '1990年代以前', y00: '2000年代', y10: '2010年代', y20: '2020年代' };
 const CAT_LABEL = ['短距離', 'マイル', '中距離', '長距離'];
 const aptLabelOf = h => { const a = h.apt || [1, 1, 1, 1]; let bi = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[bi]) bi = i; return CAT_LABEL[bi]; };
@@ -976,6 +990,7 @@ function filteredHorses() {
     if (filterAxis === 'apt') return (h.apt || [1, 1, 1])[parseInt(filterVal, 10)] >= 1;
     if (filterAxis === 'era') return h.eraKey === filterVal;
     if (filterAxis === 'lock') return (filterVal === 'locked') === !profile.unlocked.includes(h.id);
+    if (filterAxis === 'fav') return isFav(h.id);
     return true;
   });
 }
@@ -1005,14 +1020,23 @@ function renderPicker() {
   const goingMark = (h.heavy || 1) >= 1.04 ? '重馬場◎' : (h.heavy || 1) >= 1.01 ? '重馬場○' : (h.heavy || 1) <= 0.97 ? '重馬場×' : '馬場ふつう';
   $('pkInfo').innerHTML =
     `${h.trait || ''}<br>${STYLE_TEXT[h.style] || ''}（レーティング ${h.rating}）<br>距離適性: ${aptMarks} ・ ${goingMark}` +
-    (unlocked ? `<br>🏋️ 調教Lv ${trainLvOf(h.id)} / ${TRAIN_MAX_LV}（速度+${(TRAIN_SPD_PER_LV * trainLvOf(h.id) * 100).toFixed(1)}%・スタミナ消費-${(TRAIN_STAM_PER_LV * trainLvOf(h.id) * 100).toFixed(0)}%）` : '<br><span class="lockTag">🔒 未解放 — 解放すると乗れるようになります</span>');
-  const ub = $('pkUnlock');
-  if (unlocked) { ub.classList.add('hidden'); }
+    (unlocked ? `<br>🏋️ 調教Lv ${trainLvOf(h.id)} / ${TRAIN_MAX_LV}（速度+${(TRAIN_SPD_PER_LV * trainLvOf(h.id) * 100).toFixed(1)}%・スタミナ消費-${(TRAIN_STAM_PER_LV * trainLvOf(h.id) * 100).toFixed(0)}%）` : '<br><span class="lockTag">🎰 未所持 — ガチャで入手すると乗れるようになります</span>');
+  // お気に入りトグル（フェーズ39）: 所持馬だけ付け外しできる
+  const fb = $('pkFav');
+  if (!unlocked) { fb.classList.add('hidden'); }
   else {
-    ub.classList.remove('hidden');
-    ub.textContent = profile.balance >= h.price ? `${h.price.toLocaleString()}G で解放する` : `解放には ${h.price.toLocaleString()}G（所持金不足）`;
-    ub.disabled = profile.balance < h.price;
+    fb.classList.remove('hidden');
+    fb.textContent = isFav(h.id) ? '★ お気に入り（タップで外す）' : '☆ お気に入りに追加';
   }
+  // ガチャパネル（フェーズ39）: 未所持の頭数と残高で状態が変わる
+  const remaining = horses.filter(x => !profile.unlocked.includes(x.id)).length;
+  $('gachaInfo').textContent = remaining === 0
+    ? '🏆 全頭コンプリート！おめでとうございます'
+    : `1回 ${GACHA_COST.toLocaleString()}G ／ 未所持 ${remaining}頭（所持済みは出ません・重複なし）。強い馬ほど出にくいよ`;
+  const gb = $('pkGacha');
+  gb.textContent = remaining === 0 ? '🎰 コンプリート（引けません）'
+    : profile.balance >= GACHA_COST ? `🎰 ガチャを引く（${GACHA_COST.toLocaleString()}G）` : `🎰 ガチャには ${GACHA_COST.toLocaleString()}G（所持金不足）`;
+  gb.disabled = remaining === 0 || profile.balance < GACHA_COST;
   // 調教ボタン（フェーズ38）: 解放済みの馬だけ。最大到達・残高不足では押せない
   const tb = $('pkTrain');
   if (!unlocked) { tb.classList.add('hidden'); }
@@ -1033,17 +1057,17 @@ function renderPicker() {
   const vals = FILTER_VALS[filterAxis] || [];
   $('pkVals').innerHTML = vals.map(([v, lb]) => `<button data-val="${v}" class="${filterVal === v ? 'sel' : ''}">${lb}</button>`).join('');
   $('pkVals').querySelectorAll('button').forEach(b => b.onclick = () => { filterVal = filterVal === b.dataset.val ? null : b.dataset.val; renderPicker(); });
-  // グリッド
-  const list = filteredHorses();
+  // グリッド（お気に入りは上に並べる: 安定ソートで元の並びは保つ。フェーズ39）
+  const list = filteredHorses().sort((a, b) => (isFav(b.id) ? 1 : 0) - (isFav(a.id) ? 1 : 0));
   $('pkEmpty').classList.toggle('hidden', list.length > 0);
   $('pkGrid').innerHTML = list.map(x => {
     const un = profile.unlocked.includes(x.id);
     return `<div class="horseCard ${x.id === selectedHorseId ? 'sel' : ''} ${un ? 'owned' : 'locked'}" data-id="${x.id}">
-      <div class="hn">${un ? '' : '🔒 '}${x.name}</div>
+      <div class="hn">${un ? '' : '🔒 '}${x.name}${un ? ` <button class="favBtn" data-fav="${x.id}" type="button" title="お気に入り">${isFav(x.id) ? '★' : '☆'}</button>` : ''}</div>
       <div class="dim"><span class="chip style">${x.style}</span><span class="chip">${aptLabelOf(x)}</span></div>
       <div class="dim">評価 ${x.rating}</div>
       ${un && trainLvOf(x.id) > 0 ? `<div class="dim">🏋️ 調教Lv${trainLvOf(x.id)}</div>` : ''}
-      ${un ? '<span class="ownBadge">✓ 解放済み</span>' : `<span class="priceBadge">🔒 ${x.price.toLocaleString()}G で解放</span>`}
+      ${un ? '<span class="ownBadge">✓ 所持済み</span>' : '<span class="priceBadge">🎰 ガチャで入手</span>'}
     </div>`;
   }).join('');
   $('pkGrid').querySelectorAll('.horseCard').forEach(c => c.onclick = () => {
@@ -1053,26 +1077,41 @@ function renderPicker() {
     if (pickerCtx === 'lobby' && profile.unlocked.includes(selectedHorseId)) send({ type: 'selectHorse', horseId: selectedHorseId });
     updateSoloStartBtn();
   });
+  $('pkGrid').querySelectorAll('.favBtn').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    toggleFavorite(b.dataset.fav);
+  });
   updateSoloStartBtn();
+}
+async function toggleFavorite(horseId) {
+  const r = await fetch('/api/favorite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, horseId }) });
+  const j = await r.json();
+  if (!r.ok) { $('homeErr').textContent = j.error || 'お気に入りの変更に失敗しました'; return; }
+  if (profile) profile.favorites = j.favorites;
+  renderPicker();
 }
 function updateSoloStartBtn() {
   const b = $('btnSoloStart');
   if (!b || pickerCtx !== 'solo') return;
   const okRide = selectedHorseId && profile && profile.unlocked.includes(selectedHorseId);
   b.disabled = !okRide;
-  b.textContent = okRide ? 'この馬でレース開始' : '未解放の馬は解放してから選んでください';
+  b.textContent = okRide ? 'この馬でレース開始' : '未所持の馬はガチャで入手してから選んでください';
 }
-$('pkUnlock').onclick = async () => {
-  const h = horses.find(x => x.id === selectedHorseId);
-  if (!h) return;
-  const r = await fetch('/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, horseId: h.id }) });
+$('pkFav').onclick = () => { if (selectedHorseId) toggleFavorite(selectedHorseId); };
+$('pkGacha').onclick = async () => {
+  const gb = $('pkGacha');
+  gb.disabled = true;
+  $('gachaResult').textContent = '🎰 ガチャを回しています…';
+  const r = await fetch('/api/gacha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
   const j = await r.json();
-  if (!r.ok) { $('homeErr').textContent = j.error || '解放に失敗しました'; return; }
+  if (!r.ok) { $('gachaResult').textContent = '⚠️ ' + (j.error || 'ガチャに失敗しました'); renderPicker(); return; }
   profile = j.profile;
   refreshWallet();
+  $('gachaResult').textContent = `🎉 「${j.horse.name}」（評価${j.horse.rating}・${j.horse.style}）をゲット！${j.complete ? ' 🏆 全頭コンプリート！' : ''}`;
+  selectedHorseId = j.horse.id;
   renderPicker();
   updatePreviewHorse();
-  if (pickerCtx === 'lobby') send({ type: 'selectHorse', horseId: h.id });
+  if (pickerCtx === 'lobby') send({ type: 'selectHorse', horseId: j.horse.id });
 };
 $('pkTrain').onclick = async () => {
   const h = horses.find(x => x.id === selectedHorseId);
@@ -3761,9 +3800,26 @@ function replayLoop(now) {
   const fr = replayFrameAt(replayT);
   if (!fr) { endReplay(); return; }
   if (closeMode) updateCloseCaptions(fr);
+  /* リプレイ描画分離（フェーズ39）: 記録フレームは権威位置そのままで重なりを
+     含むため、再生時にライブ描画（updateVisOffsets）と同じ考え方で、見た目
+     だけ横間隔 VIS_MIN_LAT を確保する。補間済み位置から毎フレーム計算する
+     のでオフセットも滑らかに変化する（記録・順位には影響しない） */
+  const adjL = fr.l.slice();
+  for (let i = 0; i < adjL.length; i++) for (let j = i + 1; j < adjL.length; j++) {
+    const dd = fr.d[j] - fr.d[i];
+    if (Math.abs(dd) >= VIS_LEN) continue;
+    const la = laneToLat(adjL[i]), lb = laneToLat(adjL[j]);
+    const ld = lb - la;
+    if (Math.abs(ld) >= VIS_MIN_LAT) continue;
+    const dir = ld === 0 ? (j % 2 ? 1 : -1) : Math.sign(ld);
+    const need = (VIS_MIN_LAT - Math.abs(ld)) * (1 - Math.abs(dd) / VIS_LEN) / 2;
+    adjL[i] = latToLane(la - dir * need);
+    adjL[j] = latToLane(lb + dir * need);
+  }
+  const frAdj = { ...fr, l: adjL };
   replayOrder.forEach((nick, i) => {
     const mesh = horseMeshes.get(nick); if (!mesh) return;
-    const p = trackPoint(fr.d[i], fr.l[i]);
+    const p = trackPoint(fr.d[i], adjL[i]);
     mesh.position.set(p.x, 0, p.z);
     mesh.rotation.y = Math.atan2(p.dx, p.dz);
     const anim = mesh.userData.anim;
@@ -3777,11 +3833,11 @@ function replayLoop(now) {
     }
   });
   if (closeMode) {
-    closeCamera(fr); // 斜め上から2頭を見下ろすカメラ（全フェーズ共通・フェーズ35）
+    closeCamera(frAdj); // 斜め上から2頭を見下ろすカメラ（全フェーズ共通・フェーズ35）
   } else {
     // 放送カメラで先頭を追う
     let li = 0; fr.d.forEach((v, i) => { if (v > fr.d[li]) li = i; });
-    const lp = trackPoint(fr.d[li], fr.l[li]);
+    const lp = trackPoint(fr.d[li], adjL[li]);
     const rx = -lp.dz, rz = lp.dx;
     camera.position.set(lp.x + rx * 13.5 - lp.dx * 3, 5.4, lp.z + rz * 13.5 - lp.dz * 3);
     camera.lookAt(lp.x + lp.dx * 5, 1.3, lp.z + lp.dz * 5);
@@ -4148,6 +4204,7 @@ function raceLoop(now) {
   updateHUD();
   updateCommentary();
   updateGuide();
+  updateGuideBar();
   // ゴール判定（着順フラッシュはサーバー確定時刻ベースの flashCheck が担う）
   if (!myFinished && myDist >= RACE_DIST) {
     myFinished = true;
@@ -4196,7 +4253,11 @@ function updateVisOffsets(dt) {
   runners.forEach((r, nick) => {
     if (nick === myName && !watchMode) return;
     if (push.has(r)) {
-      const target = clamp((r.visLatOff || 0) + push.get(r), -0.85, 0.85);
+      /* 上限は VIS_MIN_LAT(0.95) の確保に必要な分まで広げた（フェーズ39）。
+         旧上限 ±0.85 では、真横に並んだ2頭の間隔が上限でも 0.85+0.85=1.7m
+         ある一方、3頭並走の中央の馬は両側から押されて確保しきれず、
+         重なって見えるケースが残っていた */
+      const target = clamp((r.visLatOff || 0) + push.get(r), -1.2, 1.2);
       r.visLatOff += clamp(target - r.visLatOff, -maxStep, maxStep);
     } else {
       // 重なりが無ければ権威位置（オフセット0）へなだらかに戻す
@@ -4426,6 +4487,9 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
       myDist: +myDist.toFixed(1), remain: +(RACE_DIST - myDist).toFixed(1),
       stamina: +stamina.toFixed(1), paceKey, myRank, myStyleKey,
       guideText: $('guide').textContent, guideShown: $('guide').classList.contains('on'),
+      guideBarText: $('guideBar') ? $('guideBar').textContent : '',
+      guideBarShown: $('guideBar') ? $('guideBar').classList.contains('on') : false,
+      recommend: (() => { try { const r = guideRecommend(); return { pace: r.pace, label: PACE_LABEL[r.pace], reason: r.reason }; } catch (e) { return { error: String(e) }; } })(),
       guideAgeMs: { last: Math.round(performance.now() - guideLastAt), pred: Math.round(performance.now() - guidePredictAt) }, slipActive,
       predictPushL: (() => { try { const p = predictPaceRunout('pushL'); return p.empty ? { empty: true, remainAtEmpty: +p.remainAtEmpty.toFixed(1) } : { empty: false, staminaLeft: +p.staminaLeft.toFixed(1) }; } catch (e) { return { error: String(e) }; } })(),
     }),
@@ -4438,6 +4502,16 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
       guideOnce.delete('spurt'); guideLastAt = 0; guidePredictAt = performance.now();
       updateGuide();
       return $('guide').textContent;
+    },
+    // 検証用（フェーズ39）: 任意の局面（残り距離・スタミナ・順位・ペース）を
+    // 置いて推奨バーを再計算させ、表示文と推奨内容を返す
+    guideBarTry: (remain, stam, rank, pace) => {
+      myDist = RACE_DIST - remain; stamina = stam; myRank = rank;
+      if (pace) setPace(pace, true);
+      guidePredCache = { at: 0, cur: null, pushS: null, pushL: null }; guideBarAt = 0;
+      updateGuideBar();
+      const r = guideRecommend();
+      return { bar: $('guideBar').textContent, shown: $('guideBar').classList.contains('on'), pace: r.pace, label: PACE_LABEL[r.pace], reason: r.reason };
     },
     // 検証用（フェーズ35）: ロビー画面（準備ボタンの位置・距離チップの状態）
     lobbyProbe: () => {
@@ -4990,6 +5064,78 @@ function predictPaceRunout(pace) {
   }
   return { empty: false, staminaLeft: Math.max(0, st) };
 }
+/* 推奨ペースの常時表示（フェーズ39）: イベントヒント（#guide）とは別に、
+   #guideBar へ「今の推奨ペース＋根拠」を常時出す。根拠は予測シミュレーション
+   （predictPaceRunout: 今のペースで最後まで持つか）、脚質の仕掛け位置
+   （STYLE_PROFILE.kickFrom）、先頭との差から組み立てる。予測は重いので
+   1秒キャッシュ、バーの再計算は 0.25秒間隔。ガイドOFF・観戦・リプレイ・
+   ゴール後は出さない（updateGuide と同じ条件）。 */
+const PACE_LABEL = { hold: 'おさえる', nari: '馬なり', pushS: '攻め・小', pushL: '攻め・大' };
+let guidePredCache = { at: 0, cur: null, pushS: null, pushL: null };
+let guideBarAt = 0;
+function guidePredictions() {
+  const now = performance.now();
+  if (now - guidePredCache.at < 1000) return guidePredCache;
+  guidePredCache = {
+    at: now,
+    cur: predictPaceRunout(paceKey),
+    pushS: predictPaceRunout('pushS'),
+    pushL: predictPaceRunout('pushL'),
+  };
+  return guidePredCache;
+}
+function guideLeaderGap() {
+  let g = 0;
+  runners.forEach(r => { const d = r.dist - myDist; if (d > g) g = d; });
+  return g;
+}
+function guideRecommend() {
+  const remain = RACE_DIST - myDist;
+  const prof = STYLE_PROFILE[myStyleKey] || STYLE_PROFILE.senko;
+  const pred = guidePredictions();
+  if (remain <= 120) return { pace: 'pushL', reason: '最後の直線！持てる力を出し切ろう' };
+  if (myDist < 200) {
+    // スタート直後: 脚質ごとの位置取り
+    if (myStyleKey === 'nige') return { pace: 'pushS', reason: '逃げはスタートから先頭を狙う' };
+    if (myStyleKey === 'senko') return { pace: 'nari', reason: '先頭の直後につけるのが理想位置' };
+    return { pace: 'nari', reason: '序盤は無理せず脚をためる位置取りで' };
+  }
+  if (remain <= prof.kickFrom + 80) {
+    // 仕掛けゾーン: 予測で持つ範囲で一番強い攻めを勧める
+    if (!pred.pushL.empty) return { pace: 'pushL', reason: '仕掛けどころ！予測では攻め・大でもゴールまで持つ' };
+    if (!pred.pushS.empty) return { pace: 'pushS', reason: '攻め・大だとスタミナが持たない。攻め・小で仕掛けよう' };
+    return { pace: 'pushS', reason: 'スタミナが厳しい。攻め・小で粘り込もう' };
+  }
+  // 中盤: 今のペースで尽きる予測なら、持つペースへ落とすよう具体的に警告
+  if (pred.cur.empty) {
+    const m = Math.round(pred.cur.remainAtEmpty / 10) * 10;
+    if (paceKey === 'pushL' && !pred.pushS.empty) return { pace: 'pushS', reason: `攻め・大だと残り約${m}mでスタミナ切れ。攻め・小なら持つ` };
+    return { pace: stamina < 30 ? 'hold' : 'nari', reason: `今のペースだと残り約${m}mでスタミナ切れ。温存しよう` };
+  }
+  if (stamina < 25) return { pace: 'hold', reason: 'スタミナ回復を優先。仕掛けまで持たせよう' };
+  // 差し・追込が先頭と離れすぎたら、仕掛け前に圏内へ寄せる
+  if ((myStyleKey === 'sashi' || myStyleKey === 'oikomi') && guideLeaderGap() > 45)
+    return { pace: 'pushS', reason: '先頭と離れすぎ。少し進出して勝負圏内をキープ' };
+  if (myRank === 1 && (myStyleKey === 'nige' || myStyleKey === 'senko'))
+    return { pace: 'nari', reason: '先頭キープ中。飛ばしすぎず馬なりで粘る' };
+  return { pace: 'nari', reason: `温存が正解。仕掛けは残り${prof.kickFrom}mから` };
+}
+function updateGuideBar() {
+  const el = $('guideBar');
+  if (!el) return;
+  if (!guideOn || watchMode || replayMode || !racing || myFinished) { el.classList.remove('on'); return; }
+  const now = performance.now();
+  if (now - guideBarAt < 250) return;
+  guideBarAt = now;
+  const rec = guideRecommend();
+  let text = `🎯 推奨： ${PACE_LABEL[rec.pace]}${paceKey === rec.pace ? ' ✓ そのペースでOK' : ''} ― ${rec.reason}`;
+  const remain = RACE_DIST - myDist;
+  if (remain <= 320 && remain > 40 && whipsUsed < WHIP_MAX && myRank > 1) {
+    text += remain <= 230 ? ` ／ ムチあと${WHIP_MAX - whipsUsed}回、今が使いどころ！` : ' ／ ムチは残り約220mで';
+  }
+  el.textContent = text;
+  el.classList.add('on');
+}
 function guideDisplay(text, dur = 5600) {
   if (!guideOn) return;
   const el = $('guide');
@@ -5002,8 +5148,10 @@ function guideDisplay(text, dur = 5600) {
 function guideReset() {
   guideOnce.clear();
   guideFoulPending = false; guideSlipSince = 0; guidePaceWarnAt = 0; guideStamLowAt = 0; guidePredictAt = 0; guideLastAt = 0;
+  guidePredCache = { at: 0, cur: null, pushS: null, pushL: null }; guideBarAt = 0;
   clearTimeout(guideHideTimer);
   const el = $('guide'); if (el) el.classList.remove('on');
+  const bar = $('guideBar'); if (bar) bar.classList.remove('on');
 }
 function updateGuide() {
   if (!guideOn || watchMode || replayMode || !racing || myFinished) return;
@@ -5041,6 +5189,17 @@ function updateGuide() {
     return guideDisplay('コーナーは内側が距離有利。内を回るほど短く走れる');
   }
   const prof = STYLE_PROFILE[myStyleKey] || STYLE_PROFILE.senko;
+  // 仕掛けどころの予告（フェーズ39）: 末脚ゾーンに入る前に距離つきで知らせる
+  if (!guideOnce.has('spurtSoon') && remain <= prof.kickFrom + 320 && remain > prof.kickFrom + 80) {
+    guideOnce.add('spurtSoon');
+    return guideDisplay(`あと約${Math.round((remain - prof.kickFrom) / 10) * 10}mで仕掛けどころ（残り${prof.kickFrom}m）。それまでに位置取りを整えよう`);
+  }
+  // 序盤〜中盤の位置取り警告（フェーズ39）: 差し・追込が離されすぎたら早めに知らせる
+  if (!guideOnce.has('poswarn') && myDist > 400 && remain > prof.kickFrom + 300
+      && (myStyleKey === 'sashi' || myStyleKey === 'oikomi') && guideLeaderGap() > 55) {
+    guideOnce.add('poswarn');
+    return guideDisplay('先頭と離れすぎている！少し進出して勝負圏内をキープしよう');
+  }
   if (!guideOnce.has('spurt') && remain <= prof.kickFrom + 80 && remain > 120) {
     guideOnce.add('spurt');
     // 仕掛け合図（フェーズ25）: 予測で「攻め大でもゴールまで持つ」なら強い合図を出す
@@ -5158,6 +5317,7 @@ function showResults(m) {
   const standings = m.standings || [];
   racing = false;
   $('guide').classList.remove('on'); // ガイドは結果画面に持ち越さない（フェーズ23）
+  $('guideBar').classList.remove('on'); // 推奨バーも同様（フェーズ39）
   sfx('goal');
   lastStandings = standings;
   lastBetResult = m.betResult || null;
@@ -5189,10 +5349,19 @@ function showResults(m) {
       profile.balance = br.balance;
     } else wc.classList.add('hidden');
     $('photoResult').textContent = photoPair ? `📸 写真判定: ${photoPair[0].horseName} と ${photoPair[1].horseName} は${marginTerm(photoDiff)}` : '';
-    $('foulResult').textContent = (!isWatch && me && (me.fouls || 0) >= 3)
-      ? `⚠️ 進路妨害${me.fouls}回のため降着（${me.rawPlace}位入線 → ${me.place}位）` : '';
+    /* 降着表示（フェーズ39でNPCにも同じ形式で出す）: 自分が降着した場合は
+       従来の文言、NPCが降着した場合は対象馬を並べて表示する。NPCの反則は
+       サーバー側 judgeNpcFouls が判定し、降着ルールもプレイヤーと同一 */
+    const demoted = standings.filter(x => x.rawPlace && x.rawPlace !== x.place);
+    const demotedNpc = demoted.filter(x => x.nickname !== myName);
+    const foulLines = [];
+    if (!isWatch && me && (me.fouls || 0) >= 3 && me.rawPlace !== me.place)
+      foulLines.push(`⚠️ 進路妨害${me.fouls}回のため降着（${me.rawPlace}位入線 → ${me.place}位）`);
+    for (const x of demotedNpc)
+      foulLines.push(`⚠️ ${x.horseName} は進路妨害${x.fouls}回のため降着（${x.rawPlace}位入線 → ${x.place}位）`);
+    $('foulResult').innerHTML = foulLines.join('<br>');
     $('resultTable').innerHTML = '<tr><th>着順</th><th>騎手</th><th>馬</th><th>タイム/賞金</th></tr>' +
-      standings.map(x => `<tr${x.nickname === myName ? ' style="background:rgba(255,213,79,.25)"' : ''}><td>${x.place}着${x.rawPlace && x.rawPlace !== x.place ? `<small>（${x.rawPlace}位入線）</small>` : ''}</td><td>${x.jockey || x.nickname}</td><td>${x.horseName}</td><td>${x.time != null ? fmtRaceTime(x.time) : '—'}${x.prize ? ' ／ +' + fmtG(x.prize) + 'G' : ''}</td></tr>`).join('');
+      standings.map(x => `<tr${x.nickname === myName ? ' style="background:rgba(255,213,79,.25)"' : ''}><td>${x.place}着${x.rawPlace && x.rawPlace !== x.place ? `<small>（${x.rawPlace}位入線）</small>` : ''}</td><td>${x.jockey || x.nickname}</td><td>${x.horseName}${(x.fouls || 0) > 0 ? ` <small>⚠️反則${x.fouls}回</small>` : ''}</td><td>${x.time != null ? fmtRaceTime(x.time) : '—'}${x.prize ? ' ／ +' + fmtG(x.prize) + 'G' : ''}</td></tr>`).join('');
     $('finalTime').textContent = !isWatch && me ? `あなたのタイム ${fmtRaceTime(me.time)} ／ 馬場 ${meta.going ? meta.going.name : ''} ／ 反則 ${me.fouls || 0}回` : '';
     $('btnReplay').classList.toggle('hidden', replayFrames.length < 10);
     const cb = $('btnCloseReplay');
