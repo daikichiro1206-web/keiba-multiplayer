@@ -20,7 +20,7 @@ const CAT = require('./catalog');
    混在状態のまま公開され、1200m指定が旧カタログの距離リストに無く黙って2000mに
    化けた。/health と認証応答でこの値を返し、クライアントが不一致を検出して
    画面に警告を出すことで、混在デプロイを即座に可視化する。 */
-const BUILD_VERSION = 'phase38';
+const BUILD_VERSION = 'phase39';
 /* 距離の受理: 数値化してから判定する（文字列 "1200" 等の型違いを黙って
    2000m に化けさせない）。不正値のフォールバック時はログに残す。 */
 function validDistance(v) {
@@ -49,13 +49,30 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
    横移動速度はすべてこの定数に連動するので、ここを変えれば一律に戻る。
    クライアント public/index.html の SPEED_MULT と必ず同値にすること */
 const SPEED_MULT = 1.0;
-/* NPCバランス調整（フェーズ38）: NPCの目標速度への一律倍率。プレイヤーは
-   ムチ・予測ガイド・フォローキャップ無し等の構造的優位を持つ一方、中堅馬では
-   完璧に乗っても勝負にならない（実測: レーティング89の馬＋最適プレイで
-   平均12.0着/120レース）ため、NPC側を一律に弱める。全NPCへ同じ倍率なので
-   NPC同士の相対バランス（観戦オッズの前提）は保たれる。値は
-   tools/sim-player.js の実測で決定（環境変数は計測用）。 */
-const NPC_HANDICAP = Number(process.env.KEIBA_NPC_HANDICAP) || 0.995;
+/* NPCバランス調整: NPCの目標速度への一律倍率。フェーズ38の 0.995 は
+   「上手いプレイ（最適自動操縦）」基準で決めたため、ユーザーの実感では
+   「ほんとに勝てない」状態だった。フェーズ39で基準を「普通・少し下手
+   （casual: 判断が時々遅れ、中盤に攻めすぎてスタミナを余分に使う）」へ
+   変えて再計測し、0.97 を採用した。全NPCへ同じ倍率なのでNPC同士の相対
+   バランス（観戦オッズの前提）は保たれる。値は tools/sim-player.js の
+   実測で決定（環境変数は計測用）。
+   実測（2000m・各100レース、NPC_DRAIN_MUL 1.15 併用時）:
+     普通・少し下手: イクイノックス(96) 勝率35% / アーモンドアイ(95) 26%
+                     サイレンススズカ(91) 24% / ゴールドシップ(90) 8%
+                     ウオッカ(89) 10% / メジロマックイーン(88) 28%
+     普通:           イクイノックス 65% / ウオッカ 13%
+     上手い:         フランケル(98) 94% / イクイノックス 87% / ウオッカ 44%
+   比較（フェーズ38・0.995・上手い基準）: イクイノックス上手い 23%のみで、
+   普通・少し下手では全馬 0% だった。 */
+const NPC_HANDICAP = Number(process.env.KEIBA_NPC_HANDICAP) || 0.97;
+/* NPCスタミナ消費の倍率（フェーズ39監査）: NPCのスタミナは無限ではなかった
+   （監査: 2000m良・180頭でゴール時 平均19/中央値15.9、89%が疲労域<35に
+   到達、疲労係数は平均9.1秒/頭 発動。消費式・疲労式はプレイヤーと同一で
+   バグなし）が、ペース配分が最適化されているぶん、カジュアルなプレイヤー
+   （ゴール時平均4〜8まで枯らす）より残りが多かった。消費側を 1.15 倍に
+   重くして同じ土俵へ寄せた（回復ペース hold には掛からない）。併用時の
+   NPCゴール時スタミナは平均 約5〜7（プレイヤーと同水準）。 */
+const NPC_DRAIN_MUL = Number(process.env.KEIBA_NPC_DRAIN) || 1.15;
 const MAX_SPEED = Number(process.env.KEIBA_MAX_SPEED) || 24 * SPEED_MULT; // m/s（テスト時のみ環境変数で緩和）
 /* ゲートタイミング合わせフェーズの制限時間（フェーズ35）: 部屋レースでは
    全員の準備OKが揃っても即発走せず、まず全員がスタートダッシュの
@@ -96,7 +113,22 @@ function hashPassword(password, salt) {
 }
 function publicProfile(nickname) {
   const p = players[nickname];
-  return { nickname, balance: p.balance, unlocked: p.unlocked, wins: p.wins, races: p.races, training: p.training || {} };
+  return { nickname, balance: p.balance, unlocked: p.unlocked, wins: p.wins, races: p.races, training: p.training || {}, favorites: Array.isArray(p.favorites) ? p.favorites : [] };
+}
+/* ガチャ（フェーズ39）: 馬の入手は直接購入からガチャへ変更。1回 GACHA_COST G で
+   「未所持」の馬だけから抽選する（重複なし）。当たりやすさは格（旧価格帯＝
+   レーティング帯）で重み付けし、強い馬ほど出にくい。全頭そろったら引けない
+   （コンプリート）。抽選・残高消費・所持追加はすべてサーバー側で確定する。
+   カタログの price は重み付けの帯区分としてのみ使う（直接購入は廃止）。 */
+const GACHA_COST = 1000;
+function gachaWeight(h) {
+  const p = h.price || 0;
+  if (p >= 5000) return 1;   // 最上位（レーティング97〜98帯）
+  if (p >= 4000) return 2;
+  if (p >= 2500) return 4;
+  if (p >= 1500) return 7;
+  if (p >= 800) return 10;
+  return 14;                 // 入門帯（旧300〜500G）
 }
 /* 調教（フェーズ38）: プレイヤーごと・馬ごとの育成レベル（p.training[horseId]）。
    レベル上限10、費用は次Lv = 500G × (現在Lv+1)（Lv10まで総額27,500G）。
@@ -146,6 +178,7 @@ function normalizePlayer(p) {
   if (!p.nextBetId) p.nextBetId = 1;
   if (!p.season) p.season = { n: 1, races: 0, wins: {}, prevWins: null, prevSeason: 0 };
   if (!p.training || typeof p.training !== 'object') p.training = {}; // 調教レベル（フェーズ38）
+  if (!Array.isArray(p.favorites)) p.favorites = [];               // お気に入り★（フェーズ39）
   if (!p.grants || typeof p.grants !== 'object') p.grants = {};         // ワンタイム付与の受取記録（フェーズ38）
   if (p.pendingGrade === undefined) p.pendingGrade = null;
   if (p.watchSession === undefined) p.watchSession = null;
@@ -251,30 +284,7 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: Object.keys(players).length, version: BUILD_VERSION }));
     return;
   }
-  if (req.method === 'POST' && req.url === '/api/unlock') {
-    let body = '';
-    req.on('data', c => body += c);
-    req.on('end', () => {
-      try {
-        const { token, horseId } = JSON.parse(body || '{}');
-        const nickname = sessions.get(token);
-        const h = horseById(horseId);
-        if (!nickname || !players[nickname]) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'ログインが必要です' })); return; }
-        if (!h) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '馬が見つかりません' })); return; }
-        const p = players[nickname];
-        if (p.unlocked.includes(h.id)) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '解放済みです' })); return; }
-        if (p.balance < h.price) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '所持金が足りません' })); return; }
-        p.balance -= h.price;
-        p.unlocked.push(h.id);
-        if (!Array.isArray(p.paidIds)) p.paidIds = [];
-        p.paidIds.push(h.id); // 購入分の記録（ミッション進捗の算定用、フェーズ22）
-        persistPlayer(nickname);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ profile: publicProfile(nickname) }));
-      } catch { res.writeHead(400); res.end('{}'); }
-    });
-    return;
-  }
+  /* /api/unlock（価格を払う直接解放）はフェーズ39で廃止し、/api/gacha に置換した */
   if (req.method === 'POST' && req.url === '/api/auth') {
     let body = '';
     req.on('data', c => body += c);
@@ -385,6 +395,39 @@ const server = http.createServer((req, res) => {
     p.training[h.id] = lv + 1;
     persistPlayer(nickname);
     json(200, { horseId: h.id, lv: lv + 1, cost, balance: p.balance, training: p.training });
+  })) return;
+  // ガチャ（フェーズ39）: 未所持の馬だけからサーバー側で抽選し、残高消費と
+  // 所持追加を同時に確定する。重複排出なし。全頭所持なら「コンプリート」で拒否
+  if (apiPost('/api/gacha', ({ nickname, p, json }) => {
+    const pool = HORSES.filter(h => !p.unlocked.includes(h.id));
+    if (!pool.length) { json(400, { error: '全頭コンプリート！もうガチャは引けません', complete: true }); return; }
+    if (p.balance < GACHA_COST) { json(400, { error: '所持金が足りません' }); return; }
+    let total = 0; for (const h of pool) total += gachaWeight(h);
+    let r = crypto.randomInt(total);
+    let pick = pool[pool.length - 1];
+    for (const h of pool) { r -= gachaWeight(h); if (r < 0) { pick = h; break; } }
+    p.balance -= GACHA_COST;
+    p.unlocked.push(pick.id);
+    if (!Array.isArray(p.paidIds)) p.paidIds = [];
+    p.paidIds.push(pick.id); // 入手分の記録（ミッション「名馬コレクター」の進捗算定用）
+    persistPlayer(nickname);
+    json(200, {
+      horse: { id: pick.id, name: pick.name, rating: pick.rating, style: pick.style },
+      cost: GACHA_COST, balance: p.balance, remaining: pool.length - 1,
+      complete: pool.length - 1 === 0, profile: publicProfile(nickname),
+    });
+  })) return;
+  // お気に入り（フェーズ39）: 所持馬に★を付け外しする（サーバー保存）
+  if (apiPost('/api/favorite', ({ nickname, p, args, json }) => {
+    const h = horseById(args.horseId);
+    if (!h) { json(400, { error: '馬が見つかりません' }); return; }
+    if (!p.unlocked.includes(h.id)) { json(400, { error: '未所持の馬にはお気に入りを付けられません' }); return; }
+    if (!Array.isArray(p.favorites)) p.favorites = [];
+    const i = p.favorites.indexOf(h.id);
+    const fav = i < 0;
+    if (fav) p.favorites.push(h.id); else p.favorites.splice(i, 1);
+    persistPlayer(nickname);
+    json(200, { horseId: h.id, favorite: fav, favorites: p.favorites });
   })) return;
   if (apiPost('/api/missions', ({ p, json }) => json(200, { missions: missionsView(p) }))) return;
   if (apiPost('/api/missions/claim', ({ nickname, p, args, json }) => {
@@ -769,7 +812,12 @@ function npcAiPace(room, view, n) {
   }
   return 'pushS';
 }
-/* NPCの進路判断（1人用 decideLat の移植: 内ラチがホーム。抜く時だけ一時的に外へ） */
+/* NPCの進路判断（1人用 decideLat の移植: 内ラチがホーム。抜く時だけ一時的に外へ）
+   フェーズ39: 反則回避の配慮を追加。移動先のレーンが空いていても、その途中
+   （横移動の帯）に並走する馬がいれば寄せていく動きは妨害になるため、
+   pathClear で帯全体を確認し、塞がれていれば「空いている側を選ぶ／その場で
+   待って次回（0.45秒後）の判断で空いてから動く」。気性（temper）の高い馬は
+   判定マージンが少し狭い＝大胆で、たまに反則する個性として残る。 */
 function npcDecideLat(room, view, n) {
   const rem = (room.raceDist || 2000) - n.dist, corner = npcIsCorner(room, n.dist);
   const home = n.homeLat != null ? n.homeLat : -8;
@@ -782,8 +830,24 @@ function npcDecideLat(room, view, n) {
     }
     return true;
   }
+  /* 横移動の帯（現在位置→移動先）に、並走〜わずか前にいる馬がいないか。
+     接触判定の箱（前後2.9m）に収まる相手へ寄せていくのが反則の発生源なので、
+     その範囲に相手がいたら移動を見送る。気性の荒い馬は少し際どく動く。 */
+  const bold = (n.temper || 0) > 0.72;
+  function pathClear(toLat) {
+    if (Math.abs(toLat - n.lat) < 0.3) return true;
+    const margin = bold ? 0.38 : 0.58;
+    const lo = Math.min(n.lat, toLat) - margin, hi = Math.max(n.lat, toLat) + margin;
+    const back = bold ? -1.5 : -2.3, front = bold ? 1.1 : 1.6;
+    for (const o of view) {
+      if (o === n || o.finished) continue;
+      const dd = o.dist - n.dist;
+      if (dd > back && dd < front && o.lat > lo && o.lat < hi) return false;
+    }
+    return true;
+  }
   if (n.dist < 240) {
-    if ((n.styleKey === 'nige' || n.styleKey === 'senko') && n.lat > home + 0.8 && laneFree(n.lat - 1.3, -1.5, 5.5))
+    if ((n.styleKey === 'nige' || n.styleKey === 'senko') && n.lat > home + 0.8 && laneFree(n.lat - 1.3, -1.5, 5.5) && pathClear(n.lat - 1.3))
       n.targetLat = n.lat - 1.3;
     else n.targetLat = startLat;
     return;
@@ -804,23 +868,34 @@ function npcDecideLat(room, view, n) {
       for (const c of cands) {
         const cl = clampN(c, -LAT_MAX_S, LAT_MAX_S);
         if (Math.abs(cl - n.lat) < 0.3) continue;
-        if (laneFree(cl, -1.5, 9.0)) { n.targetLat = cl; n.swingLat = cl; n.swingUntil = room.raceClock + 2.8; return; }
+        /* 移動先だけでなく移動の帯も確認する（フェーズ39）。帯に並走馬が
+           いる候補は飛ばし、全部だめなら今回は持ち出さず前が空くのを待つ */
+        if (laneFree(cl, -1.5, 9.0) && pathClear(cl)) { n.targetLat = cl; n.swingLat = cl; n.swingUntil = room.raceClock + 2.8; return; }
       }
+      /* 仕掛け局面でも、寄せていく先が塞がれていれば無理に動かない。
+         前詰まりキャップで減速しながら後ろで待つのが実競馬の慎重な騎乗 */
+      n.targetLat = n.lat;
+      return;
     }
     const inLat = clampN(n.lat - 1.35, -LAT_MAX_S, LAT_MAX_S), outLat = clampN(n.lat + 1.35, -LAT_MAX_S, LAT_MAX_S);
-    const inFree = laneFree(inLat, -1.5, 6.5), outFree = laneFree(outLat, -1.5, 6.5);
+    const inFree = laneFree(inLat, -1.5, 6.5) && pathClear(inLat), outFree = laneFree(outLat, -1.5, 6.5) && pathClear(outLat);
     let pick = null;
     if (corner || rem < 430) pick = inFree ? inLat : (outFree ? outLat : null);
     else pick = outFree ? outLat : (inFree ? inLat : null);
     if (pick != null) { n.targetLat = pick; n.swingLat = pick; n.swingUntil = room.raceClock + 2.4; }
-    else if (room.raceClock < n.swingUntil) n.targetLat = n.swingLat;
+    else if (room.raceClock < n.swingUntil && n.swingLat != null && pathClear(n.swingLat)) n.targetLat = n.swingLat;
+    else n.targetLat = n.lat; // 両側とも塞がれている間は現位置で待つ（フェーズ39）
     return;
   }
-  if (room.raceClock < n.swingUntil) { n.targetLat = n.swingLat; return; }
+  if (room.raceClock < n.swingUntil) {
+    // スイング継続中でも、帯に馬が入り込んできたら寄せ切りをやめて待つ（フェーズ39）
+    if (n.swingLat != null && !pathClear(n.swingLat)) { n.targetLat = n.lat; return; }
+    n.targetLat = n.swingLat; return;
+  }
   const baseLat = corner ? clampN(home - 0.5, -LAT_MAX_S, LAT_MAX_S) : home;
   if (rem < 430 && (n.styleKey === 'sashi' || n.styleKey === 'oikomi') && (n.pace === 'pushS' || n.pace === 'pushL')) {
     const outT = clampN(home + 2.2, -LAT_MAX_S, 4.2);
-    if (laneFree(outT, -1.5, 5.5)) { n.targetLat = outT; return; }
+    if (laneFree(outT, -1.5, 5.5) && pathClear(outT)) { n.targetLat = outT; return; }
   }
   if (Math.abs(n.lat - baseLat) > 0.35 && !laneFree(baseLat, -2.0, 3.0)) {
     // ホームが塞がれている間も、内へ1レーン分の空きがあれば少しずつ寄せる
@@ -829,10 +904,11 @@ function npcDecideLat(room, view, n) {
     // 外を回り続けるケースがあった。空いている所へ1レーンずつ詰めるのは
     // 実競馬の位置取りそのもので、無理な割り込みにはならない）
     const stepIn = clampN(n.lat - 1.35, -LAT_MAX_S, LAT_MAX_S);
-    if (stepIn < n.lat - 0.3 && laneFree(stepIn, -1.5, 5.5)) { n.targetLat = stepIn; return; }
+    if (stepIn < n.lat - 0.3 && laneFree(stepIn, -1.5, 5.5) && pathClear(stepIn)) { n.targetLat = stepIn; return; }
     n.targetLat = n.lat; return;
   }
-  n.targetLat = baseLat;
+  // ホームへ戻る動きも、帯に並走馬がいれば見送って現位置で待つ（フェーズ39）
+  n.targetLat = pathClear(baseLat) ? baseLat : n.lat;
 }
 /* NPC 1頭分の物理更新（1人用 stepHorse のNPC分岐を移植。
    馬場補正・距離適性・ゲート出遅れも1人用 stepHorse と同じ式で入る） */
@@ -870,6 +946,7 @@ function stepNpc(room, view, n, dt, now) {
     if (n.dist > L * 0.5) { if (aptHere <= 0) drain *= 1.3; else if (aptHere >= 2) drain *= 0.94; }
     if (room.paceHeat > 0.25 && npcRankOf(view, n) <= 3) drain *= 1.18; // ハイペースを作る先行勢は消耗
     if (n.duel) drain *= 1.18;
+    drain *= NPC_DRAIN_MUL; // フェーズ39: NPCの消費をプレイヤーと同じ土俵へ寄せる
   }
   n.stamina = clampN(n.stamina + drain * dt, 0, 100);
   const tired = n.stamina < 35 ? 0.80 + 0.20 * (n.stamina / 35) : 1;
@@ -879,12 +956,16 @@ function stepNpc(room, view, n, dt, now) {
     * (1 + Math.sin(room.raceClock * 0.6 + n.num * 2.3) * 0.004)
     * NPC_HANDICAP; // フェーズ38: NPC一律ハンデ（プレイヤーには掛からない）
   // 追走キャップ: 前の馬との間隔を保つ（1人用 followCap）
+  // フェーズ39: 下限を 0.6m → 0.05m に広げ、真後ろに貼り付いた状態（前後型の
+  // 深い重なり）でも後ろの馬が減速して間隔を開けるようにした。従来は
+  // 0.6m 以内に入ると両キャップとも効かず、横の押し出しだけでは解消できずに
+  // すり抜けて見える主因になっていた（監査: 深い重なりの 8 割が前後型）
   if (n.dist > 60) {
     const wantGap = 2.6 + ((n.num * 13) % 10) / 6;
     for (const fo of view) {
       if (fo === n || fo.finished) continue;
       const fd = fo.dist - n.dist;
-      if (fd > 0.6 && fd < 7.5 && Math.abs(fo.lat - n.lat) < 1.05) {
+      if (fd > 0.05 && fd < 7.5 && Math.abs(fo.lat - n.lat) < 1.05) {
         const followCap = fo.speed + clampN((fd - wantGap) * 0.5, -0.7 * SPEED_MULT, 1.3 * SPEED_MULT);
         if (followCap < target) target = followCap;
       }
@@ -941,7 +1022,27 @@ function separateRunners(room, view, dt) {
     const pushV = dir * fade * 1.6 * SPEED_MULT * dt, drift = dir * fade * 1.4 * SPEED_MULT * dt;
     if (!a.human) { a.latVel = clampN(a.latVel - pushV, -2.2 * SPEED_MULT, 2.2 * SPEED_MULT); a.targetLat = clampN(a.targetLat - drift, -LAT_MAX_S, LAT_MAX_S); }
     if (!b.human) { b.latVel = clampN(b.latVel + pushV, -2.2 * SPEED_MULT, 2.2 * SPEED_MULT); b.targetLat = clampN(b.targetLat + drift, -LAT_MAX_S, LAT_MAX_S); }
-    if (!a.human && !b.human && Math.abs(ld) < 0.55 && room.raceClock > 3.5) {
+    /* 深い重なり（フェーズ39: 前後1.5m×横0.6m以内）への追加措置。
+       監査では深い重なりの8割が前後型で、横押しだけでは同速のまま解消が
+       遅れていた。ここでは横押しを強め（通常分と合わせて約2倍）、前後関係が
+       はっきりしている（|dd|>0.25）場合は縦方向にも逃がす: 後ろのNPCを
+       少し落とし、前のNPCを少し出す。速度の直接調整はサブステップあたり
+       最大0.04m/s程度で、馬が跳ねるような動きにはならない。人間が相手の
+       場合は人間の速度・位置に触らず（クライアント権威）、NPC側の横押しと
+       「NPCが後ろなら落とす」だけを行う */
+    const deepFB = Math.abs(dd) < 1.5 && Math.abs(ld) < 0.6 && Math.abs(dd) > 0.25;
+    if (Math.abs(dd) < 1.5 && Math.abs(ld) < 0.6) {
+      const dPush = dir * 1.6 * SPEED_MULT * dt;
+      if (!a.human) a.latVel = clampN(a.latVel - dPush, -2.2 * SPEED_MULT, 2.2 * SPEED_MULT);
+      if (!b.human) b.latVel = clampN(b.latVel + dPush, -2.2 * SPEED_MULT, 2.2 * SPEED_MULT);
+      if (deepFB) {
+        const depth = (1.5 - Math.abs(dd)) / 1.5; // 0..1（深いほど強い）
+        const rear = dd > 0 ? a : b, front = dd > 0 ? b : a;
+        if (!rear.human) rear.speed = Math.max(0, rear.speed - depth * 2.4 * SPEED_MULT * dt);
+        if (!front.human && !rear.human) front.speed += depth * 1.2 * SPEED_MULT * dt;
+      }
+    }
+    if (!a.human && !b.human && Math.abs(ld) < 0.55 && room.raceClock > 3.5 && !deepFB) {
       const avg = (a.speed + b.speed) / 2, blend = Math.min(1, dt * 2.5) * 0.5;
       a.speed += (avg - a.speed) * blend; b.speed += (avg - b.speed) * blend;
     }
@@ -1008,6 +1109,8 @@ function makeNpc(room, h, lane, jockey, dayForm, startLat, styleKey) {
     aiTimer: 0.5 + ((h.num * 53) % 50) / 100, aiLatTimer: 0.4 + ((h.num * 29) % 30) / 100,
     plan: npcMakePlan(styleKey, h.num, startLat), homeLat: npcHomeLat(styleKey, h.num),
     swingUntil: 0, swingLat: 0, duel: false, duelYield: false, blocked: false, slip: false,
+    // 反則判定（フェーズ39: サーバー側でNPCもプレイヤーと同じ基準で判定する）
+    fouls: 0, foulContact: {}, foulCdSelf: 0, foulCdMap: {},
   };
 }
 function fieldList(room) {
@@ -1066,6 +1169,7 @@ function tickNpcsStep(room, dt, now) {
     view.push({
       dist: m.dist, speed: m.speed, lat: (m.lane - 8.5) * LANE_W_S, finished: m.finished,
       styleKey: NPC_STYLE_KEY[(horseById(m.horseId) || {}).style] || 'senko', stamina: 100, human: true,
+      key: m.nickname, // 反則判定の被害者キー（フェーズ39）
     });
   }
   for (const n of room.npcs) view.push(n);
@@ -1081,6 +1185,82 @@ function tickNpcsStep(room, dt, now) {
   }
   for (const n of room.npcs) stepNpc(room, view, n, dt, now);
   separateRunners(room, view, dt);
+  judgeNpcFouls(room, view, dt);
+}
+/* NPCの反則判定（フェーズ39）: 従来は反則判定がプレイヤーのクライアント側に
+   しかなく、NPC同士・NPC→プレイヤーの妨害は無判定で、NPCが降着することも
+   なかった。ここではクライアント checkInterference と同じ考え方をサーバーで
+   NPC全頭に適用する:
+   - 「相手のいる方向へ横移動している（|latVel|>0.45 かつ符号が相手方向）」
+     ときの接触だけを加害として蓄積する（直進中に寄られた側は数えない）
+   - 接触域は sideHit（|dd|<2.4 × |ld|<1.25）/ cutOff（0.4<dd<3.4 × |ld|<1.3）
+     を候補にし、蓄積は実際に接触している間（2.9m × 1.04m）に限る
+   - 蓄積 1.0 秒超でカウント（クライアントは 0.22 秒。NPCの進路変更頻度の
+     ためサーバー側で持続時間の読みを厳密化した。詳細は関数内の実測メモ）
+   - クールダウンは相手別 5.0 秒 / 自分全体 1.4 秒、発走後 2.0 秒の密集は
+     対象外、カウント時に自速 ×0.94 のペナルティ（ここはクライアントと同一）
+   降着は finishRace でプレイヤーと同じルール（3回 +2着 / 5回 +3着）を適用。 */
+function judgeNpcFouls(room, view, dt) {
+  if (room.raceClock < 2.0) return; // 発走直後の密集は対象外（クライアントと同一）
+  for (const n of room.npcs) {
+    if (n.finished) continue;
+    n.foulCdSelf = Math.max(0, (n.foulCdSelf || 0) - dt);
+    const cdMap = n.foulCdMap || (n.foulCdMap = {});
+    for (const k in cdMap) cdMap[k] = Math.max(0, cdMap[k] - dt);
+    let contacted = null;
+    for (const o of view) {
+      if (o === n || o.finished) continue;
+      const dd = o.dist - n.dist, ld = o.lat - n.lat;
+      const movingInto = Math.abs(n.latVel) > 0.45 && ld !== 0 && Math.sign(n.latVel) === Math.sign(ld);
+      if (!movingInto) continue;
+      const sideHit = Math.abs(dd) < 2.4 && Math.abs(ld) < 1.25;
+      const cutOff = dd > 0.4 && dd < 3.4 && Math.abs(ld) < 1.3;
+      if (!(sideHit || cutOff)) continue;
+      /* サーバーには補間誤差のない実位置があるため、蓄積は「実際に接触して
+         いる間（接触域 2.9m × 1.04m＝セパレーションと同寸）」に限る。
+         クライアントの判定箱（最大で前方3.4m）は描画遅延を含む見た目位置への
+         余裕分で、実位置でそのまま使うと NPC の通常の進路変更（0.45秒ごとに
+         再判断し馬群内を頻繁に動く）が片っ端から加害になってしまう
+         （実測: 49件/レース・降着47%と過剰判定になった）。考え方（相手方向へ
+         の横移動＋接触の継続）と定数・クールダウンはクライアントと同一。 */
+      if (Math.abs(dd) >= 2.9 || Math.abs(ld) >= 1.04) continue;
+      contacted = o; break;
+    }
+    const fc = n.foulContact || (n.foulContact = {});
+    const cKey = contacted ? (contacted.key || contacted.nickname) : null;
+    /* 蓄積は「途切れのない接触」だけ: 接触が切れたらその相手への蓄積は
+       リセットする。クライアントは描画補間の揺れで接触が点滅するため減衰
+       方式だが、サーバーの実位置では点滅は本物の分離を意味する。NPC同士は
+       セパレーションで離れては進路判断で戻る接触の再発が多く、減衰方式だと
+       「継続していない接触」が積み上がって過剰判定になった（実測 24件/
+       レース・降着17%）。持続した接触だけを数えるのが基準（相手方向への
+       横移動＋接触の継続）どおりの読み方 */
+    for (const k in fc) if (k !== cKey) fc[k] = 0;
+    if (contacted) {
+      fc[cKey] = (fc[cKey] || 0) + dt;
+      /* 蓄積しきい値はクライアントの 0.22 秒ではなく 1.0 秒: NPCは進路判断
+         が頻繁で（0.45秒ごと）馬群内を常時動き、最終直線では各馬が一斉に
+         外へ持ち出すため、クライアントの定数をそのまま使うと通常の位置取り
+         まで片っ端から加害になった。実測の推移（2000m良・18頭）:
+         判定箱のみ 49件/レース・降着47% → 接触域ゲート 32件・27% →
+         継続リセット併用 23件・17% → しきい値 1.0 秒で 8.7件・0.48件/頭、
+         降着は 20レース中4レース（各1頭・最大3回）と、プレイヤーの体感
+         （1レース0〜2回）と同じ土俵に収まった。「接触を継続した場合に
+         カウント」という基準どおり持続した圧迫だけを数えるための調整で、
+         横移動の向き・接触域・クールダウン（5.0/1.4秒）は同一に保つ */
+      if (fc[cKey] > 1.0 && n.foulCdSelf <= 0 && (cdMap[cKey] || 0) <= 0) {
+        cdMap[cKey] = 5.0;
+        n.foulCdSelf = 1.4;
+        fc[cKey] = 0;
+        n.fouls = (n.fouls || 0) + 1;
+        n.speed *= 0.94; // クライアントの自馬ペナルティと同等
+        if (room.foulLog) room.foulLog.push({ // 監査用（tools/audit-fouls.js が利用。通常レースでは未設定）
+          t: Math.round(room.raceClock * 10) / 10, dist: Math.round(n.dist), style: n.styleKey,
+          pace: n.pace, victim: cKey, victimHuman: !!contacted.human,
+        });
+      }
+    }
+  }
 }
 /* ライブ順位（フェーズ37）: レース中の順位表示をサーバー権威にするため、
    ティック時点の確定順位を state 配信に同梱する。並び規則は finishRace の
@@ -1155,9 +1335,10 @@ function finishRace(room) {
   });
   raw.forEach((r, i) => { r.rawPlace = i + 1; });
   // 降着（1人用 showResult と同一: 反則3回以上で +2、5回以上で +3、最大18位）
+  // フェーズ39: NPCも同じルールで降着する（反則は judgeNpcFouls がサーバーで判定）
   const official = [...raw];
   for (const r of raw) {
-    if (r.npc || !r.fouls || r.fouls < 3) continue;
+    if (!r.fouls || r.fouls < 3) continue;
     const penalty = r.fouls >= 5 ? 3 : 2;
     const from = official.indexOf(r);
     official.splice(from, 1);
@@ -1174,7 +1355,7 @@ function finishRace(room) {
       horseId: r.horseId, jockey: r.npc ? r.jockey : r.nickname,
       npc: !!r.npc, dist: Math.round(r.dist),
       time: t !== Infinity ? Math.round(t * 100) / 100 : null,
-      fouls: r.npc ? 0 : (r.fouls || 0),
+      fouls: r.fouls || 0, // フェーズ39: NPCの反則回数もそのまま配信する
     };
   });
   let betResult = null;
