@@ -20,7 +20,7 @@ const CAT = require('./catalog');
    混在状態のまま公開され、1200m指定が旧カタログの距離リストに無く黙って2000mに
    化けた。/health と認証応答でこの値を返し、クライアントが不一致を検出して
    画面に警告を出すことで、混在デプロイを即座に可視化する。 */
-const BUILD_VERSION = 'phase39';
+const BUILD_VERSION = 'phase40';
 /* 距離の受理: 数値化してから判定する（文字列 "1200" 等の型違いを黙って
    2000m に化けさせない）。不正値のフォールバック時はログに残す。 */
 function validDistance(v) {
@@ -77,7 +77,8 @@ const MAX_SPEED = Number(process.env.KEIBA_MAX_SPEED) || 24 * SPEED_MULT; // m/s
 /* ゲートタイミング合わせフェーズの制限時間（フェーズ35）: 部屋レースでは
    全員の準備OKが揃っても即発走せず、まず全員がスタートダッシュの
    タイミングバー入力を済ませてからカウントダウンに入る。制限時間を過ぎたら
-   未入力者は「ふつう（gateT 0.8）」で自動確定する。テスト時のみ環境変数で短縮可。 */
+   未入力者は「ふつう（gateT 0.5）」で自動確定する。テスト時のみ環境変数で短縮可。
+   ※ gateT 0.5 はフェーズ40で易しくしたクライアント判定の「ふつう」と同値。 */
 const GATE_TIMING_TIMEOUT_MS = Math.max(500, Number(process.env.KEIBA_GATE_TIMING_MS) || 12000);
 const POS_JITTER_M = 2.5;        // 位置検証のジッター許容(m)
 
@@ -497,16 +498,82 @@ function makeCode() {
   return code;
 }
 function roomSummary(room) {
+  const inRoomGame = room.mode === 'jockey' && !room.solo;
   return {
     code: room.code, state: room.state, mode: room.mode || 'jockey',
     owner: room.owner || null,
     distance: room.raceDist || 2000,
     raceName: CAT.RACE_INFO[room.raceDist || 2000].name,
+    grade: room.grade || 'normal',
+    // 部屋モード（フェーズ40）: 全員に現在のモードをはっきり見せる
+    betMode: !!room.betMode,
+    // 確定出走表と賭け状況（フェーズ40）: 賭けるモードのロビー表示用。
+    // field は「メンバー（加入順）→ NPC補充」のレーン順で、レースの出走表そのもの。
+    fieldVersion: room.fieldVersion || 0,
+    field: inRoomGame ? roomFieldEntries(room) : [],
+    bets: inRoomGame && room.betIds ? Object.entries(room.betIds).map(([nick, id]) => {
+      const p = players[nick];
+      const bet = p ? p.bets.find(b => b.id === id) : null;
+      return bet && bet.settled !== 1 ? { nickname: nick, type: bet.type, picks: bet.picks, stake: bet.stake, odds: bet.odds } : null;
+    }).filter(Boolean) : [],
     players: [...room.members.values()].map(m => ({
       nickname: m.nickname, horseId: m.horseId, horseName: horseById(m.horseId)?.name || '',
       ready: m.ready, connected: !!m.ws, gateDone: !!m.gateDone,
+      betDone: !!m.betDone, betSkip: !!m.betSkip,
     })),
   };
+}
+/* 部屋レースの出走表（フェーズ40）: ロビーの時点で「メンバーの馬＋NPC補充」を
+   確定させ、賭けの対象とレースの出走表を一致させる。NPC補充は fieldPlan
+   （horseId の配列）として保持し、メンバー構成や各人の馬が変わったら
+   refreshFieldPlan が引き直す。その際、既存の賭けは対象が変わるため
+   全額返金して無効化する（採用方式: 出走表変更＝賭け返金）。 */
+function roomFieldEntries(room) {
+  const entries = [];
+  for (const m of room.members.values()) {
+    const h = horseById(m.horseId);
+    entries.push({ nickname: m.nickname, horseId: m.horseId, horseName: h ? h.name : m.horseId, npc: false, jockey: m.nickname, style: h ? h.style : '' });
+  }
+  if (room.fieldPlan) for (const id of room.fieldPlan) {
+    const h = horseById(id);
+    if (h) entries.push({ nickname: 'NPC・' + h.name, horseId: h.id, horseName: h.name, npc: true, jockey: 'NPC', style: h.style });
+  }
+  return entries;
+}
+function fieldPlanSig(room) {
+  return [...room.members.values()].map(m => m.nickname + ':' + m.horseId).join('|');
+}
+function refreshFieldPlan(room, force = false) {
+  if (room.mode !== 'jockey' || room.solo || room.state !== 'lobby') return;
+  const sig = fieldPlanSig(room);
+  if (!force && room.fieldPlan && sig === room.planSig) return;
+  refundRoomBets(room); // 出走表が変わるので、未精算の部屋賭けは全額返金して無効化
+  const usedIds = new Set([...room.members.values()].map(m => m.horseId));
+  const pool = HORSES.filter(h => !usedIds.has(h.id));
+  const plan = [];
+  while (room.members.size + plan.length < FIELD_SIZE && pool.length) {
+    plan.push(pool.splice(crypto.randomInt(pool.length), 1)[0].id);
+  }
+  room.fieldPlan = plan; room.planSig = sig; room.fieldVersion = (room.fieldVersion || 0) + 1;
+}
+/* 部屋賭けの全額返金（出走表変更・モード切替・解散・退出時）。精算済みには触れない。
+   あわせて各メンバーの「賭けた/賭けない」決定も未定に戻す。 */
+function refundRoomBets(room) {
+  if (room.betIds) {
+    for (const [nick, betId] of Object.entries(room.betIds)) {
+      const p = players[nick];
+      if (!p) continue;
+      normalizePlayer(p);
+      const bet = p.bets.find(b => b.id === betId);
+      if (bet && bet.settled !== 1) {
+        bet.settled = 1; bet.payout = bet.stake; bet.refunded = 1;
+        p.balance += bet.stake;
+        persistPlayer(nick);
+      }
+    }
+    room.betIds = {};
+  }
+  for (const m of room.members.values()) { m.betDone = false; m.betSkip = false; }
 }
 /* レースの開催情報（距離・グレード・馬場）。カウントダウン/開始/結果に同梱する */
 function raceMeta(room) {
@@ -540,6 +607,10 @@ function createRoom(hostNickname) {
     gateTimer: null, gateDeadline: 0, // ゲートタイミング合わせフェーズ（フェーズ35）用
     mode: 'jockey', raceDist: 2000, grade: 'normal', going: CAT.GOING_LIST[0],
     owner: null, betId: null, watchSession: null, firstFinishAt: null, paceHeat: 0, raceClock: 0,
+    // 部屋モードと賭け（フェーズ40）: betMode=true が「賭けるモード」
+    // （出走表をロビーで確定し、全員が賭ける/賭けないを決めてから発走）。
+    // false は「レースだけモード」（従来どおり準備→タイミング→発走）。
+    betMode: false, fieldPlan: null, planSig: '', fieldVersion: 0, betIds: {}, dissolved: false,
   };
   rooms.set(code, room);
   return room;
@@ -550,7 +621,8 @@ function addMember(room, nickname, ws) {
     m = { nickname, ws, horseId: players[nickname].unlocked[0], ready: false,
           dist: 0, lane: room.members.size, speed: 0, finished: false, finishAt: null, place: null, lastPosAt: 0,
           fouls: 0, finishClock: null, dayForm: 1,
-          gateDone: false, gateResult: null }; // タイミング合わせの入力状態（フェーズ35）
+          gateDone: false, gateResult: null, // タイミング合わせの入力状態（フェーズ35）
+          betDone: false, betSkip: false }; // 部屋賭けの決定状態（フェーズ40）: 賭けた / 賭けない宣言
     room.members.set(nickname, m);
   } else {
     m.ws = ws; // 再接続
@@ -561,6 +633,9 @@ function maybeStartCountdown(room) {
   if (room.state !== 'lobby') return;
   const ms = [...room.members.values()];
   if (ms.length === 0 || !ms.every(m => m.ready)) return;
+  /* 賭けるモード（フェーズ40）: 準備OKに加えて、全員が「賭けた」または
+     「賭けない」を決めるまで発走しない（賭け忘れのまま始まらないための条件）。 */
+  if (room.betMode && room.mode === 'jockey' && !room.solo && !ms.every(m => m.betDone || m.betSkip)) return;
   buildField(room);
   /* 部屋レース（マルチ騎手モード）だけ、発走前に「ゲートタイミング合わせ」
      フェーズを挟む（フェーズ35）。従来は準備OKが揃った瞬間にカウントダウンが
@@ -581,14 +656,14 @@ function startGateTiming(room) {
   clearTimeout(room.gateTimer);
   room.gateTimer = setTimeout(() => finishGateTiming(room), GATE_TIMING_TIMEOUT_MS);
 }
-/* タイミング合わせの締め: 未入力者を「ふつう（gateT 0.8・ブーストなし）」で
+/* タイミング合わせの締め: 未入力者を「ふつう（gateT 0.5・ブーストなし）」で
    自動確定し、全員の確定結果をカウントダウンに同梱して発走へ進む。
    各プレイヤーのゲート判定は本人が入力した結果そのものを使う。 */
 function finishGateTiming(room) {
   if (room.state !== 'gateTiming') return;
   clearTimeout(room.gateTimer); room.gateTimer = null;
   for (const m of room.members.values()) {
-    if (!m.gateDone) { m.gateDone = true; m.gateResult = { gateT: 0.8, boost: false, auto: true }; }
+    if (!m.gateDone) { m.gateDone = true; m.gateResult = { gateT: 0.5, boost: false, auto: true }; }
   }
   broadcast(room, { type: 'room', room: roomSummary(room) });
   beginCountdown(room);
@@ -1068,10 +1143,21 @@ function buildField(room) {
       room.npcs.push(makeNpc(room, h, lane, nextJockey(), room.watchSession.form[name] || 1, startLat, styleKey));
     });
   } else {
-    // 騎手: 人間の馬以外からNPCを補充して18頭立て（名簿からランダム抽選）
+    // 騎手: 人間の馬以外からNPCを補充して18頭立て。
+    // 部屋レースではロビーで確定した出走表（fieldPlan: 賭けの対象）どおりに
+    // 補充し、プランが無い場合（ソロ等）は従来どおり名簿からランダム抽選する。
     const usedIds = new Set([...room.members.values()].map(m => m.horseId));
     const pool = HORSES.filter(h => !usedIds.has(h.id));
     let lane = room.members.size;
+    const planIds = Array.isArray(room.fieldPlan) ? room.fieldPlan : [];
+    for (const id of planIds) {
+      const idx = pool.findIndex(h => h.id === id);
+      if (idx < 0) continue;
+      const h = pool.splice(idx, 1)[0];
+      const styleKey = NPC_STYLE_KEY[h.style] || 'senko';
+      const startLat = (lane - 8.5) * LANE_W_S;
+      room.npcs.push(makeNpc(room, h, lane++, nextJockey(), 1 + (Math.random() - 0.5) * 0.007, startLat, styleKey));
+    }
     while (room.members.size + room.npcs.length < FIELD_SIZE && pool.length) {
       const h = pool.splice(crypto.randomInt(pool.length), 1)[0];
       const styleKey = NPC_STYLE_KEY[h.style] || 'senko';
@@ -1359,6 +1445,7 @@ function finishRace(room) {
     };
   });
   let betResult = null;
+  let betResults = {}; // 部屋賭け（フェーズ40）: nickname -> 精算結果
   if (room.mode === 'watch') {
     // 観戦: 本人の賭けを精算し、ランキングへ記録（1人用 settleBet 相当をサーバーで完結）
     const owner = room.owner && players[room.owner] ? normalizePlayer(players[room.owner]) : null;
@@ -1404,10 +1491,36 @@ function finishRace(room) {
         recordRaceResultFor(p, winnerJockey);
       }
     }
+    /* 部屋賭けの精算（フェーズ40）: 出走者を含む全員の賭けを、サーバー確定の
+       公式着順（降着込み）で精算する。観戦賭けと同じ計算（G1は払戻1.5倍、
+       券種別カウンタも同じ）。betIds は精算後に空にし、二重精算しない。 */
+    if (room.betIds && Object.keys(room.betIds).length) {
+      // 判定は馬名ではなくエントリキー（standings.nickname）で行う: 部屋レース
+      // では同名馬に複数人が乗れるため、名前判定だと別人の同名馬で的中してしまう
+      const order = standings.map(s2 => s2.nickname);
+      for (const [nick, betId] of Object.entries(room.betIds)) {
+        const p = players[nick];
+        if (!p) continue;
+        normalizePlayer(p);
+        const bet = p.bets.find(b => b.id === betId);
+        if (!bet || bet.settled === 1) continue;
+        const won = CAT.betWon(bet.type, bet.pickKeys || bet.picks, order);
+        const payout = won ? Math.floor(bet.stake * bet.odds * (bet.grade === 'g1' ? CAT.G1_PAYOUT_MULT : 1)) : 0;
+        bet.settled = 1; bet.payout = payout;
+        if (won) {
+          if (bet.type === 'wide') bumpCounter(p, 'wide_hits');
+          if (bet.type === 'trifecta') bumpCounter(p, 'trifecta_hits');
+          if (bet.grade === 'g1') bumpCounter(p, 'g1_wins');
+        }
+        if (payout > 0) p.balance += payout;
+        betResults[nick] = { betId: bet.id, type: bet.type, picks: bet.picks, stake: bet.stake, odds: bet.odds, grade: bet.grade, won, payout, balance: p.balance };
+      }
+      room.betIds = {};
+    }
     persistAll();
   }
   room.results = standings;
-  broadcast(room, { type: 'results', standings, meta: raceMeta(room), winnerJockey, winnerHorseName, betResult });
+  broadcast(room, { type: 'results', standings, meta: raceMeta(room), winnerJockey, winnerHorseName, betResult, betResults });
 }
 /* レース終了後に部屋をロビーへ戻す（フェーズ34）: 全員の準備を未完了に
    リセットし、同じ部屋・同じメンバー・同じ距離で再戦できる状態にする。
@@ -1415,10 +1528,15 @@ function finishRace(room) {
    復旧経路からも使われる。 */
 function resetRoomToLobby(room) {
   room.state = 'lobby'; room.results = null; room.firstFinishAt = null;
+  room.betIds = {}; // 部屋賭けは finishRace で精算済み。念のため空にしておく
   for (const m of room.members.values()) {
     m.ready = false; m.finished = false; m.dist = 0; m.speed = 0; m.finishAt = null; m.finishClock = null;
     m.gateDone = false; m.gateResult = null; // タイミング合わせの状態もリセット（フェーズ35）
+    m.betDone = false; m.betSkip = false; // 部屋賭けの決定も未定に戻す（フェーズ40）
   }
+  // 次のレース用に出走表を引き直す（メンバー・馬が同じでも毎レース新しい抽選にする）
+  room.fieldPlan = null;
+  refreshFieldPlan(room, true);
   broadcast(room, { type: 'room', room: roomSummary(room) });
 }
 function leaveRoom(room, nickname) {
@@ -1447,11 +1565,18 @@ function leaveRoom(room, nickname) {
       const next = [...room.members.values()][0];
       room.owner = next ? next.nickname : null;
     }
+    // メンバー構成が変わると出走表も変わる: 未精算の部屋賭けは返金して引き直す（フェーズ40）
+    refreshFieldPlan(room);
     broadcast(room, { type: 'room', room: roomSummary(room) });
   }
   if (room.members.size === 0 || [...room.members.values()].every(x => !x.ws)) {
     clearInterval(room.tickTimer); clearTimeout(room.finishTimer); clearTimeout(room.gateTimer);
-    setTimeout(() => { if ([...room.members.values()].every(x => !x.ws)) rooms.delete(room.code); }, 60000);
+    setTimeout(() => {
+      if ([...room.members.values()].every(x => !x.ws)) {
+        refundRoomBets(room); // 全員不在で部屋が消えるなら、未精算の部屋賭けは返金する（フェーズ40）
+        rooms.delete(room.code);
+      }
+    }, 60000);
   }
 }
 
@@ -1484,6 +1609,12 @@ wss.on('connection', ws => {
       return;
     }
     if (!nickname) { send(ws, { type: 'error', message: '先にhelloしてください' }); return; }
+    /* 解散済みの部屋に対する操作は無効（フェーズ40）: 部屋を作り直す/参加する/
+       退出する系だけ通し、それ以外は現在の部屋参照を落として黙って無視する。 */
+    if (room && room.dissolved && !['leaveRoom', 'createRoom', 'joinRoom', 'soloStart', 'watchStart'].includes(msg.type)) {
+      room = null; member = null;
+      return;
+    }
     switch (msg.type) {
       case 'soloStart': {
         // 独りモード: 部屋コード不要。自分＋NPC17頭で即カウントダウンへ
@@ -1558,7 +1689,9 @@ wss.on('connection', ws => {
         room.owner = nickname; // 作成者がホスト（ロビーでの距離変更権限。フェーズ35追加）
         room.raceDist = validDistance(msg.distance);
         room.grade = consumeGrade(nickname);
+        room.betMode = !!msg.betMode; // 部屋モードは作成時にも選べる（フェーズ40）
         member = addMember(room, nickname, ws);
+        refreshFieldPlan(room); // 出走表をロビー時点で確定させる（フェーズ40）
         send(ws, { type: 'room', room: roomSummary(room) });
         break;
       }
@@ -1570,6 +1703,7 @@ wss.on('connection', ws => {
         if (room && room !== r) leaveRoom(room, nickname);
         room = r;
         member = addMember(room, nickname, ws);
+        refreshFieldPlan(room); // 参加で出走表が変わる（賭けは返金して引き直し。フェーズ40）
         broadcast(room, { type: 'room', room: roomSummary(room) });
         break;
       }
@@ -1577,6 +1711,7 @@ wss.on('connection', ws => {
         if (!room || room.state !== 'lobby') break;
         if (!players[nickname].unlocked.includes(msg.horseId)) { send(ws, { type: 'error', message: '未解放の馬です' }); break; }
         member.horseId = msg.horseId;
+        refreshFieldPlan(room); // 馬変更で出走表が変わる（賭けは返金して引き直し。フェーズ40）
         broadcast(room, { type: 'room', room: roomSummary(room) });
         break;
       }
@@ -1594,6 +1729,94 @@ wss.on('connection', ws => {
         room.grade = consumeGrade(nickname); // グレードは新しい開催として引き直す（作成時と同じ）
         for (const m of room.members.values()) m.ready = false;
         broadcast(room, { type: 'room', room: roomSummary(room) });
+        break;
+      }
+      case 'setBetMode': {
+        /* 部屋モード切替（フェーズ40）: ホストのみ・ロビーのみ。
+           「賭けるモード」と「レースだけモード」を切り替えたら、全員の準備を
+           未完了にリセットする（開始条件が変わるため）。賭ける→レースだけ へ
+           変える場合は、未精算の賭けを全額返金する。 */
+        if (!room || room.state !== 'lobby') break;
+        if (room.mode !== 'jockey' || room.solo || room.owner !== nickname) { send(ws, { type: 'error', message: 'モードを変更できるのはホストだけです' }); break; }
+        const on = !!msg.betMode;
+        if (on === !!room.betMode) break;
+        room.betMode = on;
+        for (const m of room.members.values()) m.ready = false;
+        if (!on) refundRoomBets(room); else refreshFieldPlan(room);
+        broadcast(room, { type: 'room', room: roomSummary(room) });
+        break;
+      }
+      case 'roomBet': {
+        /* 部屋賭け（フェーズ40）: 賭けるモードのロビーで、出走表（サーバー確定）
+           に対して賭ける。券種・オッズ・賭け金ルールは観戦賭け（/api/bet）と同一。
+           出走者本人も自分の馬に賭けられる。1人1レース1枚まで（変更は取消→再購入）。 */
+        if (!room || room.state !== 'lobby' || room.mode !== 'jockey' || room.solo || !room.betMode) {
+          send(ws, { type: 'error', message: '今は部屋で賭けられません（賭けるモードのロビーでのみ賭けられます）' }); break;
+        }
+        refreshFieldPlan(room); // 念のため出走表を最新化（変わっていたら既存の賭けは返金される）
+        const p = normalizePlayer(players[nickname]);
+        if (room.betIds[nickname] != null) { send(ws, { type: 'error', message: 'すでに賭けています（取り消してから賭け直してください）' }); break; }
+        /* 買い目は「出走エントリのキー（＝そのエントリの nickname。人間は本人の
+           ニックネーム、NPCは 'NPC・馬名'）」で受ける。部屋レースでは複数人が
+           同じ馬に乗れるため、馬名だけではどの出走馬か特定できないため。
+           券種は betType で受ける（WSメッセージの type と衝突するため）。 */
+        const entries = roomFieldEntries(room);
+        const pickKeys = Array.isArray(msg.picks) ? msg.picks : [];
+        const pickIdxs = pickKeys.map(k => entries.findIndex(e => e.nickname === k));
+        const odds = pickIdxs.some(i => i < 0) ? null
+          : CAT.oddsForBetIdx(msg.betType, pickIdxs, entries.map(e => horseById(e.horseId)));
+        if (odds === null) { send(ws, { type: 'error', message: '賭けの組み合わせが正しくありません' }); break; }
+        const stake = Number(msg.stake);
+        if (!Number.isInteger(stake) || stake < 1 || stake > p.balance) { send(ws, { type: 'error', message: '所持金が足りません' }); break; }
+        if (stake !== p.balance && (stake < 100 || stake % 50 !== 0)) { send(ws, { type: 'error', message: '賭け金は100G以上・50G単位で選んでください（全額賭ける時はMAX）' }); break; }
+        const bet = { id: p.nextBetId++, type: msg.betType, picks: pickIdxs.map(i => entries[i].horseName), pickKeys: [...pickKeys], stake, odds, grade: room.grade || 'normal', settled: 0, payout: 0, refunded: 0, roomCode: room.code };
+        p.bets.push(bet);
+        p.balance -= stake;
+        room.betIds[nickname] = bet.id;
+        member.betDone = true; member.betSkip = false;
+        persistPlayer(nickname);
+        send(ws, { type: 'roomBetOk', bet: { id: bet.id, type: bet.type, picks: bet.picks, stake, odds }, balance: p.balance });
+        broadcast(room, { type: 'room', room: roomSummary(room) });
+        maybeStartCountdown(room);
+        break;
+      }
+      case 'roomBetCancel': {
+        // 部屋賭けの取り消し（ロビーのみ）: 全額返金し、「賭けた」決定も取り消す
+        if (!room || room.state !== 'lobby' || room.betIds[nickname] == null) break;
+        const p = normalizePlayer(players[nickname]);
+        const bet = p.bets.find(b => b.id === room.betIds[nickname]);
+        if (bet && bet.settled !== 1) {
+          bet.settled = 1; bet.payout = bet.stake; bet.refunded = 1;
+          p.balance += bet.stake;
+        }
+        delete room.betIds[nickname];
+        member.betDone = false;
+        persistPlayer(nickname);
+        send(ws, { type: 'roomBetCanceled', balance: p.balance });
+        broadcast(room, { type: 'room', room: roomSummary(room) });
+        break;
+      }
+      case 'roomBetSkip': {
+        // 「賭けない」宣言（フェーズ40）: 賭けるモードでは、全員が賭けるか
+        // 賭けないを決めるまで発走しない。賭けた人は対象外。
+        if (!room || room.state !== 'lobby' || room.mode !== 'jockey' || room.solo || !room.betMode) break;
+        if (room.betIds[nickname] != null) break;
+        member.betSkip = msg.skip !== false;
+        broadcast(room, { type: 'room', room: roomSummary(room) });
+        maybeStartCountdown(room);
+        break;
+      }
+      case 'dissolveRoom': {
+        /* 部屋の解散（フェーズ40）: ホストのみ・ロビーのみ（レース中は不可）。
+           未精算の部屋賭けは全額返金し、全員へ解散を通知して部屋を畳む。 */
+        if (!room) break;
+        if (room.owner !== nickname) { send(ws, { type: 'error', message: '部屋を解散できるのはホストだけです' }); break; }
+        if (room.state !== 'lobby') { send(ws, { type: 'error', message: 'レース中は解散できません（ロビーでのみ解散できます）' }); break; }
+        refundRoomBets(room);
+        room.dissolved = true;
+        broadcast(room, { type: 'roomDissolved', by: nickname, code: room.code });
+        rooms.delete(room.code);
+        room = null; member = null;
         break;
       }
       case 'ready': {
@@ -1617,7 +1840,7 @@ wss.on('connection', ws => {
         // パーフェクト（gateT 0）のときだけ有効。
         if (!room || room.state !== 'gateTiming' || !member) break;
         const gt = Number(msg.gateT);
-        const gateT = Number.isFinite(gt) ? Math.min(1.5, Math.max(0, gt)) : 0.8;
+        const gateT = Number.isFinite(gt) ? Math.min(1.5, Math.max(0, gt)) : 0.5;
         member.gateResult = { gateT, boost: !!msg.boost && gateT === 0, auto: false };
         member.gateDone = true;
         broadcast(room, { type: 'room', room: roomSummary(room) });
