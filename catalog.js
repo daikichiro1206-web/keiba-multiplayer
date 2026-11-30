@@ -3,7 +3,7 @@
  * 馬カタログ＋ゲーム経済の定数・計算 — 1人用（ts-spaces フルスタック版）の
  * server/src/catalog.ts と client/src/horses.ts / keiba-engine.js の DEFS を
  * 正として移植したもの。数値・文言は1人用と同一。
- * 馬データは1人用 DEFS（実在の名馬50頭）から生成している。
+ * 馬データは1人用 DEFS（実在の名馬）をもとに生成し、フェーズ38で海外のトップ馬など4頭を追加して54頭にした。
  * 例外（フェーズ27）: coat/mane は実在馬の実毛色に寄せてマルチ版で再配分し、
  * 勝負服デザイン用の pat（模様）/acc（模様色）/slv（袖色）を追加した。
  * 一部の jock/helm も実馬主の勝負服に合わせて調整している。
@@ -1408,6 +1408,118 @@ const HORSES = [
   "trait": "ダートで世界に挑む若き王者。サウジカップを制覇",
   "era": "2020年代",
   "eraKey": "y20"
+ },
+ {
+  "id": "frankel",
+  "num": 51,
+  "name": "フランケル",
+  "short": "フランケル",
+  "style": "先行",
+  "styleKey": "senko",
+  "apt": [
+   1,
+   2,
+   2,
+   1
+  ],
+  "rating": 98,
+  "base": 17.06,
+  "price": 6000,
+  "heavy": 1,
+  "coat": 5253656,
+  "mane": 1313030,
+  "jock": 2061373,
+  "helm": 15236656,
+  "pat": "sash",
+  "acc": 15236656,
+  "slv": 2061373,
+  "trait": "14戦無敗、世界最高評価に輝いた欧州の怪物",
+  "era": "2010年代",
+  "eraKey": "y10"
+ },
+ {
+  "id": "flightline",
+  "num": 52,
+  "name": "フライトライン",
+  "short": "フライトライン",
+  "style": "先行",
+  "styleKey": "senko",
+  "apt": [
+   1,
+   2,
+   2,
+   1
+  ],
+  "rating": 98,
+  "base": 17.06,
+  "price": 6000,
+  "heavy": 1,
+  "coat": 5910808,
+  "mane": 1182725,
+  "jock": 15921906,
+  "helm": 12597549,
+  "pat": "halves",
+  "acc": 12597549,
+  "slv": 15921906,
+  "trait": "パシフィッククラシックを19馬身差で圧勝した米国の怪物",
+  "era": "2020年代",
+  "eraKey": "y20"
+ },
+ {
+  "id": "romanticwarrior",
+  "num": 53,
+  "name": "ロマンチックウォリアー",
+  "short": "ロマンチック",
+  "style": "差し",
+  "styleKey": "sashi",
+  "apt": [
+   0,
+   2,
+   2,
+   1
+  ],
+  "rating": 97,
+  "base": 17.03,
+  "price": 5000,
+  "heavy": 1,
+  "coat": 6500893,
+  "mane": 1380869,
+  "jock": 15909424,
+  "helm": 2381478,
+  "pat": "sash",
+  "acc": 2381478,
+  "slv": 15909424,
+  "trait": "香港から世界の中距離G1を制し続ける絶対王者",
+  "era": "2020年代",
+  "eraKey": "y20"
+ },
+ {
+  "id": "justaway",
+  "num": 54,
+  "name": "ジャスタウェイ",
+  "short": "ジャスタウェイ",
+  "style": "差し",
+  "styleKey": "sashi",
+  "apt": [
+   1,
+   2,
+   2,
+   0
+  ],
+  "rating": 97,
+  "base": 17.03,
+  "price": 5000,
+  "heavy": 0.99,
+  "coat": 11115226,
+  "mane": 9079418,
+  "jock": 16053414,
+  "helm": 14095933,
+  "pat": "sash",
+  "acc": 14095933,
+  "slv": 14095933,
+  "trait": "ドバイで世界を驚かせた芦毛の名馬。日本馬最高評価の末脚",
+  "era": "2010年代",
+  "eraKey": "y10"
  }
 ];
 const horseById = id => HORSES.find(h => h.id === id);
