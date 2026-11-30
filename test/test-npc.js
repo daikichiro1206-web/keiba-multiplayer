@@ -163,6 +163,26 @@ console.log('— NPCレース（距離マトリクス 1200/1600/2000/2400m） �
   ok(atFirstPass === 0, '2400m: 1回目のゴール板通過時にゴール判定が誤発動しない');
 }
 
+console.log('— NPC反則の頻度（フェーズ39: サーバー判定＋反則回避ライディング） —');
+{
+  // judgeNpcFouls がサーバーで反則を数え、npcDecideLat が移動先の帯を確認して
+  // 寄せていく動きを抑えるため、反則は「たまにある」低頻度に収まるはず。
+  // 実測（tools/audit-fouls.js, 20レース）: 平均1.5件/レース、降着0頭。
+  let totalFouls = 0, races = 0, demoteHorses = 0, maxFouls = 0;
+  for (let r = 0; r < 10; r++) {
+    const room = runWatchRace(2000);
+    races++;
+    for (const n of room.npcs) {
+      totalFouls += n.fouls || 0;
+      if ((n.fouls || 0) >= 3) demoteHorses++;
+      if ((n.fouls || 0) > maxFouls) maxFouls = n.fouls || 0;
+    }
+  }
+  const perRace = totalFouls / races;
+  ok(totalFouls >= 1 && perRace <= 6, `NPC反則は低頻度で発生する (平均 ${perRace.toFixed(1)}件/レース, 最大 ${maxFouls}回/頭)`);
+  ok(demoteHorses <= 2, `降着（3回以上）頭数はごく少数 (${demoteHorses}頭 / ${races}レース)`);
+}
+
 console.log('— 距離適性・賞金（カタログ） —');
 {
   ok(CAT.DISTANCES.join(',') === '1200,1600,2000,2400', '距離は 1200/1600/2000/2400 の4種');
