@@ -1731,6 +1731,51 @@ const SILKS_ITEMS = [
   { id: 'silk-gold-diamond', name: '金×黒 ダイヤ（レア）', price: 6000, jock: 0xf2c230, helm: 0x17171c, pat: 'diamond', acc: 0x17171c, slv: 0x17171c },
   { id: 'silk-champion', name: '王者の赤×金たすき（レア）', price: 10000, jock: 0x8e0e1e, helm: 0xf2c230, pat: 'sash', acc: 0xf2c230, slv: 0xf2c230 },
 ];
+/* 馬の見た目カスタム（フェーズ49）: プレイヤー本人の騎乗馬だけに適用する
+   毛色＋模様のショップ目録。勝負服（フェーズ48）と同じ購入→所持→着用の
+   仕組み。coat/mane は毛色・たてがみ色の上書き（null=馬ごとの元の色）、
+   pattern は模様キー（null=模様なし）、patColor は模様の色。
+   模様は馬モデルのUVがタイル状に繰り返す特殊なレイアウトで、UVへの
+   描き込みでは狙った部位に描けないため、クライアント側でバインドポーズ
+   座標（部位の位置が数値で確定している）から手続き的に描く方式にした
+   （public/index.html の applyLookPattern）。実現できた模様だけを商品化:
+   socks=白ソックス（管〜蹄の上）／blaze=流星（顔の白斑）／star=星（額の
+   白斑）／spots=大きな斑点（ブチ）／zebra=シマウマ柄／stars=星柄／
+   hearts=ハート柄。価格は勝負服と同水準の段階（基本色500G〜、レアは
+   シマウマ柄10,000G）で、実在系→お遊び系の順に並べる。 */
+const LOOK_ITEMS = [
+  // 実在の毛色（色のみ）
+  { id: 'look-bay', name: '鹿毛', price: 500, coat: 0x63391d, mane: 0x150c05, pattern: null, patColor: null },
+  { id: 'look-darkbay', name: '黒鹿毛', price: 500, coat: 0x332216, mane: 0x0e0805, pattern: null, patColor: null },
+  { id: 'look-chestnut', name: '栗毛', price: 800, coat: 0x9a5a26, mane: 0x8a5a28, pattern: null, patColor: null },
+  { id: 'look-sealbrown', name: '青鹿毛', price: 800, coat: 0x201812, mane: 0x0a0605, pattern: null, patColor: null },
+  { id: 'look-black', name: '青毛', price: 1200, coat: 0x16120e, mane: 0x080605, pattern: null, patColor: null },
+  { id: 'look-gray', name: '芦毛', price: 2000, coat: 0xa9a49a, mane: 0x8a857a, pattern: null, patColor: null },
+  { id: 'look-white', name: '白毛', price: 4000, coat: 0xe9e5da, mane: 0xdfd8c8, pattern: null, patColor: null },
+  // 実在の模様（模様のみ: 今の毛色の上に重なる）
+  { id: 'look-socks', name: '白ソックス（模様）', price: 600, coat: null, mane: null, pattern: 'socks', patColor: 0xf5f2ea },
+  { id: 'look-blaze', name: '流星（顔の白斑）', price: 600, coat: null, mane: null, pattern: 'blaze', patColor: 0xf5f2ea },
+  { id: 'look-star', name: '星（額の白斑）', price: 1000, coat: null, mane: null, pattern: 'star', patColor: 0xf5f2ea },
+  { id: 'look-spots', name: '大きな白斑（ブチ）', price: 2500, coat: null, mane: null, pattern: 'spots', patColor: 0xf5f2ea },
+  // おもろい色（色のみ）
+  { id: 'look-pink', name: 'ピンク', price: 3000, coat: 0xef9fc2, mane: 0xf7c8dd, pattern: null, patColor: null },
+  { id: 'look-sky', name: '水色', price: 3000, coat: 0x86c5e8, mane: 0xbfe3f7, pattern: null, patColor: null },
+  { id: 'look-purple', name: 'むらさき', price: 3000, coat: 0xa58ae0, mane: 0xcdbcf2, pattern: null, patColor: null },
+  { id: 'look-mint', name: 'ミントグリーン', price: 3000, coat: 0x8fd8a8, mane: 0xc4efd2, pattern: null, patColor: null },
+  { id: 'look-gold', name: '金色（レア）', price: 8000, coat: 0xd9a83f, mane: 0xf2d06b, pattern: null, patColor: null },
+  // おもろい模様（レア）
+  { id: 'look-stars', name: '金の星柄（レア）', price: 6000, coat: null, mane: null, pattern: 'stars', patColor: 0xf2c230 },
+  { id: 'look-hearts', name: 'ハート柄（レア）', price: 6000, coat: null, mane: null, pattern: 'hearts', patColor: 0xef6fae },
+  { id: 'look-zebra', name: 'シマウマ柄（レア）', price: 10000, coat: 0xe9e7e0, mane: 0x1c1c22, pattern: 'zebra', patColor: 0x1c1c22 },
+];
+function lookItemById(id) { return LOOK_ITEMS.find(s => s.id === id) || null; }
+/* 装着中の見た目（毛色・たてがみ・模様の上書き要素）。未装着なら null
+   （= 馬ごとの元の見た目）。サーバーがレースの出走表に同梱し、他の
+   プレイヤーの画面でもその人の馬の見た目が見えるようにする。 */
+function lookDefOfItem(item) {
+  return item ? { coat: item.coat, mane: item.mane, pattern: item.pattern, patColor: item.patColor } : null;
+}
+
 function silksItemById(id) { return SILKS_ITEMS.find(s => s.id === id) || null; }
 /* 装着中の勝負服デザイン（生成テクスチャ用の5要素）。未装着なら null
    （= 馬ごとの従来勝負服）。サーバーがレースの出走表に同梱し、他の
@@ -1746,4 +1791,5 @@ module.exports = {
   MISSIONS, RELIEF_THRESHOLD, RELIEF_AMOUNT, AI_JOCKEYS, SEASON_RACES,
   BET_PICK_COUNT, BET_TYPES, computeOdds, oddsForBet, oddsForBetIdx, betWon, mulberry32,
   SILKS_ITEMS, silksItemById, silksDefOfItem,
+  LOOK_ITEMS, lookItemById, lookDefOfItem,
 };
