@@ -160,6 +160,7 @@
   #raceWrap #guide { position:absolute; left:50%; transform:translateX(-50%); bottom:192px; z-index:5; max-width:92vw; background:rgba(26,34,10,.87); border:1px solid rgba(190,242,100,.6); color:#eef7d8; border-radius:999px; padding:5px 16px; font-size:13px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; display:none; }
   #raceWrap #guide.on { display:block; }
   #raceWrap #guideBar { position:absolute; left:50%; transform:translateX(-50%); bottom:234px; z-index:5; max-width:94vw; background:rgba(10,26,34,.88); border:1px solid rgba(125,211,252,.65); color:#e0f2fe; border-radius:12px; padding:6px 14px; font-size:13.5px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; display:none; }
+  #raceWrap #lapToast { position:absolute; left:50%; transform:translateX(-50%); bottom:196px; z-index:5; max-width:92vw; background:rgba(26,20,8,.85); border:1px solid rgba(255,213,79,.55); color:#ffe9a8; border-radius:999px; padding:4px 14px; font-size:12.5px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; display:none; }
   #raceWrap #guideBar.on { display:block; }
   #raceWrap #goalFlash { position:absolute; left:50%; top:38%; transform:translate(-50%,-50%) scale(.82); z-index:9; text-align:center; pointer-events:none; opacity:0; transition:opacity .18s ease,transform .18s ease; text-shadow:0 4px 0 rgba(0,0,0,.45),0 0 44px rgba(255,194,28,.55); }
   #raceWrap #goalFlash.on { opacity:1; transform:translate(-50%,-50%) scale(1); }
@@ -267,6 +268,7 @@
     #raceWrap .ctl small { font-size:8.5px; }
     #raceWrap .steer { width:52px; height:64px; font-size:20px; }
     #raceWrap #commentary { bottom:140px; font-size:11.5px; }
+    #raceWrap #lapToast { bottom:176px; font-size:11px; }
     #raceWrap #guide { bottom:180px; font-size:11.5px; }
     #raceWrap #guideBar { bottom:216px; font-size:12px; }
     #raceWrap #lookBar { bottom:88px; }
@@ -324,6 +326,7 @@
     /* --- ガイド/実況: ガイドバーはHUD直下、実況ピルは操作系の直上へ --- */
     #raceWrap #guideBar { top:122px; bottom:auto; max-width:68vw; font-size:12px; padding:4px 12px; border-radius:10px; }
     #raceWrap #commentary { bottom:110px; font-size:12px; }
+    #raceWrap #lapToast { bottom:146px; font-size:11.5px; }
     #raceWrap #guide { bottom:142px; font-size:12px; }
     /* --- 操作系: 左右端に寄せて低く --- */
     #raceWrap #controls { padding:6px calc(8px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); gap:8px; }
@@ -537,6 +540,7 @@
   <div id="commentary"></div>
   <div id="guide"></div>
   <div id="guideBar"></div>
+  <div id="lapToast"></div>
   <div id="rotateHint">📱 横画面にすると、もっと見やすくなります</div>
   <div id="camBar">
     <button data-cam="auto" class="on">📺 放送</button><button data-cam="leader">🏇 先頭集団</button><button data-cam="bet">🎫 買い目の馬</button><button data-cam="sky">🦅 上空</button><button data-cam="free">🎥 自由</button>
@@ -588,6 +592,11 @@
     <div id="foulResult" style="font-weight:bold"></div>
     <table id="resultTable"></table>
     <div id="finalTime" style="font-size:13px;margin-top:6px"></div>
+  </div>
+  <div class="card hidden" id="lapCard">
+    <div style="font-weight:bold;margin-bottom:4px">⏱ ラップタイム（200mごと）</div>
+    <div id="paceVerdict" style="font-size:13.5px;font-weight:bold;color:#7dd3fc"></div>
+    <div id="lapBody" style="font-size:12.5px;line-height:1.7;overflow-x:auto"></div>
   </div>
   <button id="btnCloseReplay" class="hidden" style="width:100%;margin-bottom:8px">🔥 僅差リプレイ</button>
   <button id="btnReplay" class="hidden" style="width:100%;margin-bottom:8px">🎬 リプレイを見る</button>
@@ -654,6 +663,7 @@
     <input type="range" id="setVolume" min="0" max="100" step="1">
     <label><input type="checkbox" id="setMute" style="width:auto"> ミュート（音を出さない）</label>
     <label><input type="checkbox" id="setGuide" style="width:auto"> ガイド表示（レース中の勝ち方ヒント）</label>
+    <label><input type="checkbox" id="setShake" style="width:auto"> カメラの揺れ（疾走感の微振動・風のブレ）</label>
     <label>アカウント</label>
     <button id="btnLogout" class="sub" style="width:100%">ログアウト</button>
     <p style="font-size:12px;opacity:.75">馬モデル: "Bay Horse" by vinish.dev, CC BY 4.0（改変あり）</p>
@@ -684,7 +694,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase43';
+const CLIENT_BUILD = 'phase44';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -886,6 +896,23 @@ function sfx(name) {
   else if (name === 'cheer') noiseHit(1.4, 'bandpass', 900, 0.6, 0.4, 0, 0.25);
   else if (name === 'whip') { tone(1200, 0, 0.06, 'sawtooth', 0.16); tone(900, 0.06, 0.06, 'sawtooth', 0.12); }
 }
+/* 定位つきノイズ（フェーズ44: ライバルの蹄音用）。noiseHit と同じ合成方式に
+   StereoPanner を足したもの。非対応環境ではパンなしで鳴らす */
+function noiseHitPan(dur, freq, vol, pan) {
+  if (!audioCtx || sndMute) return;
+  const t0 = audioCtx.currentTime;
+  const len = Math.max(1, Math.floor(audioCtx.sampleRate * dur));
+  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = audioCtx.createBufferSource(); src.buffer = buf;
+  const f = audioCtx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq; f.Q.value = 0.7;
+  const g = audioCtx.createGain(); g.gain.value = vol;
+  src.connect(f); f.connect(g);
+  if (audioCtx.createStereoPanner) { const p = audioCtx.createStereoPanner(); p.pan.value = clamp(pan, -0.8, 0.8); g.connect(p); p.connect(masterGain); }
+  else g.connect(masterGain);
+  src.start(t0); src.stop(t0 + dur + 0.05);
+}
 /* ---------- 観客の歓声（フェーズ30: ゴール前に向けて盛り上がる継続音） ----------
    従来のゴール歓声 sfx('cheer') は1回だけの短いノイズだった。これを置き換え、
    レース中ずっと流れる「ざわめき→直線で増大→ゴールでピーク→余韻」の
@@ -913,6 +940,14 @@ function crowdTargetLevel(s, goalAgo) {
   else if (s.focusGap != null && s.focusGap < 20) lv += home * 0.10 * (1 - s.focusGap / 20);
   return clamp(lv, 0, 1);
 }
+/* スタンドへの近さ（フェーズ44）: メインスタンドは決勝線の前にある。
+   注目馬がコース沿いで決勝線に近いほど、歓声が大きく聞こえる倍率を返す */
+function standFactorOf(dist) {
+  const s = ((dist + physOff()) % TRACK_LEN + TRACK_LEN) % TRACK_LEN;
+  const dd = Math.abs(s - FINISH_S);
+  const circ = Math.min(dd, TRACK_LEN - dd);
+  return 0.85 + 0.30 * Math.exp(-Math.pow(circ / 380, 2));
+}
 function crowdScene() {
   // 現在のレース状況を crowdTargetLevel の入力形にまとめる（騎手=自分、観戦=賭けた馬 or 先頭）
   let d1 = -1, d2 = -1;
@@ -928,13 +963,13 @@ function crowdScene() {
       const e = [...runners.entries()].find(([, r]) => betState.picks.includes(r.horseName));
       if (e) fNick = e[0];
     }
-    if (!fNick) return { remain: RACE_DIST - d1, gapTop, focusRank: 1, focusGap: 0 };
+    if (!fNick) return { remain: RACE_DIST - d1, gapTop, focusRank: 1, focusGap: 0, standF: standFactorOf(d1) };
     const fd = runners.get(fNick) ? runners.get(fNick).dist : 0;
     let rk = (runners.get(fNick) || {}).srvRank || 0; // サーバー確定順位を優先（フェーズ37）
     if (!rk) { rk = 1; runners.forEach(r => { if (r.dist > fd) rk++; }); }
-    return { remain: RACE_DIST - d1, gapTop, focusRank: rk, focusGap: d1 - fd };
+    return { remain: RACE_DIST - d1, gapTop, focusRank: rk, focusGap: d1 - fd, standF: standFactorOf(fd) };
   }
-  return { remain: RACE_DIST - d1, gapTop, focusRank: myRank, focusGap: d1 - myDist };
+  return { remain: RACE_DIST - d1, gapTop, focusRank: myRank, focusGap: d1 - myDist, standF: standFactorOf(myDist) };
 }
 function crowdStart() {
   crowdStop();
@@ -977,7 +1012,7 @@ function crowdTick() {
   if (finishTimes.size && crowd.goalAt == null) crowd.goalAt = now; // 先頭ゴール検知
   const goalAgo = crowd.goalAt != null ? (now - crowd.goalAt) / 1000 : null;
   let target = 0;
-  if (racing) { const s = crowdScene(); target = crowdTargetLevel(s, goalAgo); }
+  if (racing) { const s = crowdScene(); target = crowdTargetLevel(s, goalAgo); if (s && s.standF) target = clamp(target * s.standF, 0, 1); } // スタンド近さで歓声が増す（フェーズ44）
   else if (goalAgo != null) target = crowdTargetLevel(null, goalAgo);
   if (crowd.pulseAt != null) { // ゴールパルス: 0.95 から約2.2秒で消える山
     const pa = (now - crowd.pulseAt) / 1000;
@@ -997,11 +1032,14 @@ function crowdTick() {
 document.addEventListener('click', e => { if (e.target.closest('button')) sfx('click'); });
 function refreshSoundBtn() { $('btnSound').textContent = sndMute ? '🔇' : '🔊'; }
 $('btnSound').onclick = () => { sndMute = !sndMute; localStorage.setItem('km_mute', sndMute ? '1' : '0'); applyVol(); refreshSoundBtn(); };
-$('btnSettings').onclick = () => { $('setVolume').value = Math.round(sndVol * 100); $('setMute').checked = sndMute; $('setGuide').checked = guideOn; $('settingsModal').classList.remove('hidden'); };
+$('btnSettings').onclick = () => { $('setVolume').value = Math.round(sndVol * 100); $('setMute').checked = sndMute; $('setGuide').checked = guideOn; $('setShake').checked = camShakeOn; $('settingsModal').classList.remove('hidden'); };
 $('btnCloseSettings').onclick = () => $('settingsModal').classList.add('hidden');
 $('setVolume').oninput = () => { sndVol = Number($('setVolume').value) / 100; localStorage.setItem('km_vol', $('setVolume').value); applyVol(); };
 $('setMute').onchange = () => { sndMute = $('setMute').checked; localStorage.setItem('km_mute', sndMute ? '1' : '0'); applyVol(); refreshSoundBtn(); };
 $('setGuide').onchange = () => { guideOn = $('setGuide').checked; localStorage.setItem('km_guide', guideOn ? '1' : '0'); if (!guideOn) $('guide').classList.remove('on'); };
+/* カメラの揺れ（フェーズ44）: 一人称の疾走感を出す微振動。酔い配慮で既定ON・設定でOFF可 */
+let camShakeOn = localStorage.getItem('km_shake') !== '0';
+$('setShake').onchange = () => { camShakeOn = $('setShake').checked; localStorage.setItem('km_shake', camShakeOn ? '1' : '0'); };
 $('btnLogout').onclick = () => { localStorage.removeItem('km_token'); localStorage.removeItem('km_room'); location.reload(); };
 refreshSoundBtn();
 
@@ -1100,6 +1138,7 @@ function connectWs() {
     else if (m.type === 'raceStart') { beginRace(m.field, m.meta); }
     else if (m.type === 'state') { applyState(m.runners, m.rt); }
     else if (m.type === 'runnerFinished') { finishTimes.set(m.nickname, m.t); }
+    else if (m.type === 'incident') { onIncident(m); }
     else if (m.type === 'watchAborted') { racing = false; crowdStop(); refreshProfile().then(() => showHome()); }
     else if (m.type === 'results') { showResults(m); }
   };
@@ -1149,6 +1188,25 @@ function horseStats(h) {
     ['パワー', cl(52 + rt * 3.4 + ((h.heavy || 1) - 1) * 160), '#8e24aa'],
   ];
 }
+/* 馬の個性（フェーズ44: クセ）: サーバー server.js の horseQuirk と同じ式の
+   複製（num と salt から決定的に導出するため、サーバーと必ず一致する）。
+   プレイヤーの馬にも NPC と同じクセが効く（ゲート・馬群・競り合い）。
+   効果の大きさもサーバー stepNpc と揃えてある */
+function traitHash(num, salt) { const x = Math.sin(num * 127.1 + salt * 311.7) * 43758.5453; return x - Math.floor(x); }
+function horseQuirkOf(h) {
+  const num = (h && h.num) || 0;
+  return { gateSkill: traitHash(num, 61), gateNerve: traitHash(num, 67), shy: traitHash(num, 71), brave: traitHash(num, 73) };
+}
+function quirkLabels(h) {
+  const q = horseQuirkOf(h), out = [];
+  if (q.gateSkill >= 0.7) out.push('ゲート上手');
+  else if (q.gateSkill <= 0.3) out.push('出遅れ気味');
+  if (q.gateNerve <= 0.3) out.push('ゲートで落ち着きなし');
+  else if (q.gateNerve >= 0.75) out.push('ゲート安定');
+  if (q.shy >= 0.7) out.push('馬群が苦手');
+  if (q.brave >= 0.7) out.push('競り合いに強い');
+  return out;
+}
 function filteredHorses() {
   if (filterAxis === 'all' || !filterVal) return horses;
   return horses.filter(h => {
@@ -1184,8 +1242,10 @@ function renderPicker() {
     `<div class="statRow"><span class="nm">${nm}</span><div class="statBar"><div class="statFill" style="width:${v}%;background:${col}"></div></div><b>${v}</b></div>`).join('');
   const aptMarks = (h.apt || [1, 1, 1]).map((v, i) => `${CAT_LABEL[i]}${v >= 2 ? '◎' : v >= 1 ? '○' : v >= 0.5 ? '△' : '×'}`).join(' ');
   const goingMark = (h.heavy || 1) >= 1.04 ? '重馬場◎' : (h.heavy || 1) >= 1.01 ? '重馬場○' : (h.heavy || 1) <= 0.97 ? '重馬場×' : '馬場ふつう';
+  const qLabels = quirkLabels(h);
   $('pkInfo').innerHTML =
     `${h.trait || ''}<br>${STYLE_TEXT[h.style] || ''}（レーティング ${h.rating}）<br>距離適性: ${aptMarks} ・ ${goingMark}` +
+    (qLabels.length ? `<br>🐴 個性: ${qLabels.join('・')}` : '') +
     (unlocked ? `<br>🏋️ 調教Lv ${trainLvOf(h.id)} / ${TRAIN_MAX_LV}（速度+${(TRAIN_SPD_PER_LV * trainLvOf(h.id) * 100).toFixed(1)}%・スタミナ消費-${(TRAIN_STAM_PER_LV * trainLvOf(h.id) * 100).toFixed(0)}%）` : '<br><span class="lockTag">🎰 未所持 — ガチャで入手すると乗れるようになります</span>');
   // お気に入りトグル（フェーズ39）: 所持馬だけ付け外しできる
   const fb = $('pkFav');
@@ -1356,6 +1416,9 @@ function pvLoop(now) {
       vis.jock.rotation.x = clamp((PV_SPD - 12) / 6, 0, 1) * 0.85 * 0.16 + Math.sin(pvPhase - 0.9) * 0.02 * sf;
       vis.jock.position.y = 1.66 + susp * 0.05 * sf + Math.abs(Math.sin(pvPhase)) * 0.02;
       vis.jock.position.z = 0.08;
+      // プレビューでも尾・首と手綱さばきを入れる（フェーズ44）
+      applyHorseLife(pvMesh, dt, PV_SPD, pvPhase, null);
+      applyRiderLife(vis, { ph: pvPhase, sf, isMe: false, spd: PV_SPD, remain: 9999, crouch: 0.85, tNow: now / 1000 });
       vis.updateBridle();
     }
   }
@@ -2178,6 +2241,20 @@ function makeModelHorse(horseId, num) {
   }
   if (actions.Idle) { actions.Idle.play(); actions.Idle.time = Math.random() * 3; }
   root.userData.anim = { mixer, actions, current: 'Idle' };
+  /* 生き物らしさ（フェーズ44）: 実モデルの既存ボーン（尾・首・頭・耳・顎・胸）
+     への微回転だけで「命」を入れる。後付けの図形パーツは使わない
+     （applyHorseLife がミキサーの書き直し直後に小さく重ねる） */
+  root.userData.bones = {
+    tail: ['Tail1', 'Tail2', 'Tail3', 'Tail4', 'Tail5'].map(n => horseScene.getObjectByName(n)).filter(Boolean),
+    neck: ['Neck1', 'Neck2', 'Neck3'].map(n => horseScene.getObjectByName(n)).filter(Boolean),
+    head: headBone, jaw: horseScene.getObjectByName('Jaw'),
+    earL: horseScene.getObjectByName('Ear_L'), earR: horseScene.getObjectByName('Ear_R'),
+    chest: horseScene.getObjectByName('Chest'),
+  };
+  root.userData.lifeSeed = ((num * 37) % 100) / 10;
+  root.userData.lifeT = Math.random() * 10;
+  root.userData.earNext = 1 + Math.random() * 3;
+  root.userData.earT = -1;
   // --- 馬具: 鞍＋ゼッケン（1人用と同寸法、z符号のみ反転）
   const pad = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.05, 0.5), new THREE.MeshStandardMaterial({ color: 0x3d2a18, roughness: 0.65 }));
   pad.position.set(0, 1.635, 0.10); bodyG.add(pad);
@@ -2266,6 +2343,7 @@ function makeModelHorse(horseId, num) {
   // --- 騎手: 単一3Dモデルを鞍上に実測配置（1人用の配置手順を移植）
   const jock = new THREE.Group(); jock.position.set(0, 1.66, 0.08); bodyG.add(jock);
   let riderObj = null;
+  let riderBonesCache = null, riderBaseCache = null; // 騎手の命（フェーズ44）用
   if (riderTemplate) {
     riderObj = SkeletonUtils.clone(riderTemplate.scene);
     riderObj.traverse(o => {
@@ -2284,11 +2362,17 @@ function makeModelHorse(horseId, num) {
     });
     // モデルは素で +z 向き（馬と同じ向き）。1人用は -z の世界に合わせて π 回していた
     applyRiderPose(riderObj);
+    // 騎手の命（フェーズ44）: ポーズ確定後のボーンと基準姿勢を控える
+    riderBonesCache = {}; riderBaseCache = {};
+    for (const nm of ['LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm', 'Spine2', 'Head']) {
+      const b = riderObj.getObjectByName(nm);
+      if (b) { riderBonesCache[nm] = b; riderBaseCache[nm] = b.quaternion.clone(); }
+    }
     const riderHeadBone = riderObj.getObjectByName('Head');
     if (riderHeadBone) riderHeadBone.add(makeJockeyHelmet(def.helm));
     jock.add(riderObj);
   }
-  root.userData.vis = { bodyG, jock, riderObj, riderHead: riderObj ? riderObj.getObjectByName('Head') : null, updateBridle };
+  root.userData.vis = { bodyG, jock, riderObj, riderHead: riderObj ? riderObj.getObjectByName('Head') : null, updateBridle, riderBones: riderBonesCache, riderBase: riderBaseCache, whipSeed: (num * 13) % 10 };
   root.updateMatrixWorld(true);
   if (riderObj) {
     // ポーズ後の骨格を実測: Hips が鞍の上に来るよう clone 全体をずらし、
@@ -2436,14 +2520,14 @@ function makeDirtCanvas() {
     g.fillStyle = dark ? 'rgba(122,96,64,' + (0.04 + Math.random() * 0.07) + ')' : 'rgba(255,250,238,' + (0.04 + Math.random() * 0.06) + ')';
     g.beginPath(); g.ellipse(Math.random() * W, Math.random() * H, 26 + Math.random() * 90, 16 + Math.random() * 54, Math.random() * 0.6 - 0.3, 0, 7); g.fill();
   }
-  // 内側の踏み荒らし帯（フェーズ28: 最大濃度 0.20→0.30 に強化）
+  // 内側の踏み荒らし帯（フェーズ28: 最大濃度 0.20→0.30 に強化。フェーズ44: 掘れ感をさらに濃く 0.26/0.38）
   const band = g.createLinearGradient(0, 0, 0, H);
   band.addColorStop(0, 'rgba(255,248,232,0.05)'); band.addColorStop(0.38, 'rgba(104,80,52,0.04)');
-  band.addColorStop(0.62, 'rgba(104,80,52,0.20)'); band.addColorStop(1, 'rgba(104,80,52,0.30)');
+  band.addColorStop(0.62, 'rgba(104,80,52,0.26)'); band.addColorStop(1, 'rgba(104,80,52,0.38)');
   g.fillStyle = band; g.fillRect(0, 0, W, H);
-  // 多くの馬が通るライン（内から約1/3）の帯も少し暗くする
+  // 多くの馬が通るライン（内から約1/3）の帯も少し暗くする（フェーズ44: 0.13→0.17）
   const laneBand = g.createLinearGradient(0, H * 0.55, 0, H * 0.92);
-  laneBand.addColorStop(0, 'rgba(96,72,46,0)'); laneBand.addColorStop(0.5, 'rgba(96,72,46,0.13)'); laneBand.addColorStop(1, 'rgba(96,72,46,0)');
+  laneBand.addColorStop(0, 'rgba(96,72,46,0)'); laneBand.addColorStop(0.5, 'rgba(96,72,46,0.17)'); laneBand.addColorStop(1, 'rgba(96,72,46,0)');
   g.fillStyle = laneBand; g.fillRect(0, H * 0.55, W, H * 0.37);
   // ハロー掛けの溝（進行方向の縦溝。フェーズ28: 間隔に揺らぎ＋濃淡を強化）
   for (let hy = 2; hy < H; hy += 3.6 + Math.random() * 1.8) {
@@ -2469,10 +2553,15 @@ function makeDirtCanvas() {
     g.beginPath(); g.ellipse(0, -1.4, 2.4, 1.8, 0, 0, 7); g.fill();
     g.restore();
   }
-  for (let hi = 0; hi < 1150; hi++) {
+  for (let hi = 0; hi < 1550; hi++) { // フェーズ44: 蹄跡を増やして踏み荒らし感を強める（1150→1550）
     const onLine = Math.random() < 0.62;
     const hx = Math.random() * W, hy2 = onLine ? H - Math.pow(Math.random(), 1.5) * 300 : Math.random() * H;
     hoof(hx, hy2, 0.75 + Math.random() * 0.6, (Math.random() - 0.5) * 0.5);
+  }
+  // 掘り返された土の濃い斑（フェーズ44: 内側の帯にだけ足す）
+  for (let ci2 = 0; ci2 < 46; ci2++) {
+    g.fillStyle = 'rgba(88,64,40,' + (0.10 + Math.random() * 0.12) + ')';
+    g.beginPath(); g.ellipse(Math.random() * W, H * 0.55 + Math.random() * H * 0.45, 14 + Math.random() * 42, 5 + Math.random() * 12, 0, 0, 7); g.fill();
   }
   // コース脇の砂の飛散（両端に明るい砂粒。内側ほど多い）
   for (let ei = 0; ei < 2400; ei++) {
@@ -3008,7 +3097,7 @@ function initThree() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08; // フェーズ22: 「黒っぽく濃い・硬い」との再評価を受け、影側を持ち上げて柔らかくする方向で再調整（下記の光も連動。白飛びを避けるため小幅）
+  renderer.toneMappingExposure = 1.09; // フェーズ22: 「黒っぽく濃い・硬い」との再評価を受け、影側を持ち上げて柔らかくする方向で再調整（下記の光も連動。白飛びを避けるため小幅）。フェーズ44: 光と影の濃淡を少しだけ深めるため 1.08→1.09＋下記の光の再配分
   $('raceWrap').appendChild(renderer.domElement);
   bindDragLook(renderer.domElement);
   bindReplayCamControls(renderer.domElement); // フェーズ41: リプレイ中のドラッグ/ピンチ/ホイール
@@ -3053,8 +3142,8 @@ function initThree() {
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1480, 32, 18), skyMat);
   sky.frustumCulled = false; scene.add(sky);
   // 光: 太陽（影つき）＋空の反射＋弱いフィル。太陽の方向は SUN_DIR（空の円盤と一致）
-  scene.add(new THREE.HemisphereLight(0xc4d6e2, 0x4c5540, 0.68)); // 色は1人用と同値。フェーズ22: 強さ 0.52→0.68 で影側（馬の腹・地面の影）を持ち上げ黒つぶれを減らす
-  sunLight = new THREE.DirectionalLight(0xffd9a3, 2.30); // フェーズ29: 色を 0xffe9c2→0xffd9a3 と暖色寄りに（夕方の日光）。強さ 2.30 はフェーズ22のバランスを維持し、昼の明るさを崩さない
+  scene.add(new THREE.HemisphereLight(0xc4d6e2, 0x4c5540, 0.63)); // 色は1人用と同値。フェーズ22: 強さ 0.52→0.68 で影側（馬の腹・地面の影）を持ち上げ黒つぶれを減らす。フェーズ44: 0.63 に下げて影の芯を残す
+  sunLight = new THREE.DirectionalLight(0xffd9a3, 2.42); // フェーズ29: 色を 0xffe9c2→0xffd9a3 と暖色寄りに（夕方の日光）。フェーズ44: 2.30→2.42 で直射を少し強め、光と影の濃淡を深める（全体の明るさは露出 1.09 で維持）
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
   sunLight.shadow.camera.left = -42; sunLight.shadow.camera.right = 42;
@@ -3126,6 +3215,14 @@ let slipActive = false, myHorseDef = null, myStyleKey = 'senko', myDayForm = 1;
 let lastCommentAt = 0, lastLeader = '', barDots = new Map(), raceClock = 0, sendAcc = 0;
 /* 1人用移植: ゲート/反則/写真判定/リプレイ/観戦カメラの状態 */
 let myGateT = 0, gatePending = null, gateT0 = 0, gatePressed = false, gateRaf = 0;
+/* フェーズ44: 個性・小さな不利イベント・ラップ計測の状態 */
+let myQuirk = null;                 // 自分の馬のクセ（setupField で myHorseDef から算出）
+let myStumbleUntil = 0, myJoltUntil = 0; // 接触でバランスを崩した残り時間（performance.now 基準）とカメラの衝撃
+let deepContactT = 0, lastStumbleAt = -99999; // プレイヤー側つまずき判定の蓄積とクールダウン
+let myBlockedT = 0, myBlockedShownAt = 0;     // 前詰まりの継続時間と実況のクールダウン
+let lapTrack = new Map();           // nickname -> { next, laps: [] }（200mごとの累積通過時刻・実況と表示用）
+let lapToastTimer = 0, lastIncidentAt = 0;    // ラップ表示の消去タイマーとイベント実況の抑制
+const cmFlags = new Set();          // 実況の一度きりフラグ（レースごとにリセット）
 let gatePhase = false, gatePhaseEndsAt = 0; // ゲートタイミング合わせ中か＋自動確定の目安時刻（フェーズ35）
 let foulCount = 0, contactT = 0, selfFoulCd = 0;
 const foulCdMap = new Map(); // nickname -> その相手への反則クールダウン残り秒（1人用 o.foulCd と同一）
@@ -3360,6 +3457,10 @@ function setupField(field) {
   myFinished = false; finishFlashAt = 0; myRank = fieldSize; raceClock = 0; sendAcc = 0;
   slipActive = false; lookYaw = 0; lookHeld = null; dragYaw = 0;
   foulCount = 0; contactT = 0; selfFoulCd = 0; foulCdMap.clear();
+  // フェーズ44: 個性・不利イベント・ラップ・実況フラグのリセット
+  myStumbleUntil = 0; myJoltUntil = 0; deepContactT = 0; lastStumbleAt = -99999;
+  myBlockedT = 0; myBlockedShownAt = 0; lapTrack = new Map(); cmFlags.clear();
+  const ltEl = $('lapToast'); if (ltEl) { ltEl.style.display = 'none'; ltEl.textContent = ''; }
   finishTimes = new Map(); flashDone = false; photoShownAt = 0; photoActive = false;
   crowdStop(); // フェーズ30: 前レースの歓声が残っていたら止める（beginRace で改めて開始）
   replayFrames = []; replayAcc = 0; gateTow = 0; myGateT = 0;
@@ -3372,6 +3473,7 @@ function setupField(field) {
   const me = field.find(f => f.nickname === myName);
   myHorseDef = me ? horses.find(h => h.id === me.horseId) || { rating: 90, apt: '中距離', style: me.style || '先行' } : null;
   myStyleKey = STYLE_KEY[(me && me.style) || (myHorseDef && myHorseDef.style) || '先行'] || 'senko';
+  myQuirk = myHorseDef ? horseQuirkOf(myHorseDef) : null; // 自分の馬のクセ（フェーズ44）
   myDayForm = (me && me.dayForm) || 1; // 当日の調子（サーバーが抽選し出走表で配布。1人用 dayForm と同じ ±0.35%）
   // スタート位置は自分のゲートレーンから（1人用 startLat と同じ決め方）
   if (me) { myLat = laneToLat(me.lane); targetLat = myLat; }
@@ -3726,6 +3828,20 @@ function pressGate(auto) {
   let txt, col;
   if (tier) { gatePending = { gateT: tier.gateT, boost: tier.boost }; txt = tier.txt; col = tier.col; }
   else { gatePending = { gateT: GATE_LATE_T, boost: false }; txt = '🐢 出遅れた…！'; col = '#ff9d8a'; }
+  /* 個性（フェーズ44）: 自分の馬のゲートの上手さ・落ち着きが判定に少し効く。
+     上手い馬は最大で約0.12秒短縮、下手＋落ち着きなしは最大で約0.24秒悪化。
+     NPC の rollGateT と同じ「クセがスタートに効く」考え方で、大きさは
+     プレイヤーの腕前（ティア判定）が主役のままになる範囲に抑えた */
+  if (!watchMode && myHorseDef) {
+    const q = horseQuirkOf(myHorseDef);
+    const adj = (0.5 - q.gateSkill) * 0.24 + (q.gateNerve < 0.4 ? (0.4 - q.gateNerve) * 0.3 : 0);
+    if (Math.abs(adj) > 0.01) {
+      gatePending.gateT = clamp(gatePending.gateT + adj, 0, 1.6);
+      if (gatePending.gateT > 0) gatePending.boost = false;
+      if (adj < -0.04) txt += '（ゲート上手な馬！）';
+      else if (adj > 0.04) txt += '（この馬は出遅れ気味…）';
+    }
+  }
   const gr = $('gateResult');
   gr.textContent = txt; gr.style.color = col;
   sfx(err <= GATE_TIERS[1].err ? 'beep' : 'click');
@@ -3777,6 +3893,21 @@ function checkInterference(dt) {
       const fade = clamp((2.9 - Math.abs(dd)) / 2.9, 0, 1) * clamp((1.04 - Math.abs(ld)) / 1.04, 0, 1);
       latVel += dir * fade * 1.6 * dt;
       o.phase += 0; // 相手はリモート表示のみ（押し出しは自機側の見た目に限定）
+      /* 小さな不利イベント（フェーズ44）: 強い接触（fade>0.5）が続くと、たまに
+         バランスを崩して 0.8 秒だけ小さく失速する。サーバー側 NPC の
+         つまずき（深い接触＋肩の接触の2段確率）と同じ「たまに・小さく」に
+         なるよう、蓄積 0.4 秒相当＋確率 0.4＋クールダウン 25 秒に絞った。
+         カメラにも小さな衝撃（myJoltUntil）が入り、実況でも知らせる */
+      if (fade > 0.5) {
+        deepContactT += dt;
+        const nowP = performance.now();
+        if (deepContactT > 0.4 && nowP - lastStumbleAt > 25000 && Math.random() < 0.4) {
+          deepContactT = 0; lastStumbleAt = nowP;
+          myStumbleUntil = nowP + 800; myJoltUntil = nowP + 450;
+          sayComment('接触でバランスを崩した！立て直せ！');
+          noiseHit(0.16, 'lowpass', 300, 0.8, 0.35);
+        }
+      } else deepContactT = Math.max(0, deepContactT - dt * 2);
     }
     /* 加害判定は1人用 checkInterference の movingInto そのまま:
        「自分の横速度が相手のいる方向を向いている」ときだけ接触が蓄積する。
@@ -4266,6 +4397,9 @@ function replayLoop(now) {
       mesh.userData.replayDist = fr.d[i];
       const estSpd = dt * spd > 0 ? rdd / (dt * spd) : 0;
       anim.mixer.update(dt * (0.25 + clamp(estSpd / 17, 0, 1.15) * 1.0) * spd);
+      // リプレイでも尾・首の命を入れる（フェーズ44）
+      mesh.userData.lifePh = (mesh.userData.lifePh || 0) + (estSpd > 0.3 ? rdd / strideLenOf(estSpd) * Math.PI * 2 : dt * spd * 0.7);
+      applyHorseLife(mesh, dt * spd, estSpd, mesh.userData.lifePh, null);
     }
   });
   /* フェーズ41: 追尾対象を記録し（手動化の初期化にも使う）、手動時は
@@ -4331,6 +4465,28 @@ function stepPhysics(dt, now) {
     const capF = myLat > 3.4 ? 0.962 : (myLat < -3.4 ? 1.012 : 0.995); // 内（正）=進路が狭く不利、外（負）=大回ししやすい
     target = Math.min(target, aheadSpeed * capF);
   }
+  /* 個性（フェーズ44）: サーバー stepNpc と同じ式・同じ大きさ（最大 ±1%）。
+     馬群が苦手な馬は密集で萎縮し、競り合いに強い馬は終盤の並走で伸びる */
+  if (myQuirk) {
+    if (myQuirk.shy > 0.6 && myDist > 60) {
+      let crowd = 0;
+      runners.forEach((r, nick) => { if (nick !== myName && Math.abs(r.dist - myDist) < 4 && Math.abs(laneToLat(r.lane) - myLat) < 1.6) crowd++; });
+      if (crowd >= 2) target *= 1 - 0.010 * (myQuirk.shy - 0.6) / 0.4;
+    }
+    if (myQuirk.brave > 0.6 && myDist > RACE_DIST * 0.5) {
+      let duel = false;
+      runners.forEach((r, nick) => { if (nick !== myName && Math.abs(r.dist - myDist) < 1.2 && Math.abs(laneToLat(r.lane) - myLat) < 1.8) duel = true; });
+      if (duel) target *= 1 + 0.008 * (myQuirk.brave - 0.6) / 0.4;
+    }
+  }
+  if (now < myStumbleUntil) target *= 0.94; // 接触でバランスを崩した直後（フェーズ44: NPC と同じ 0.8 秒 ×0.94）
+  /* 前詰まりの検出（フェーズ44）: 物理的な不利は上の前詰まりキャップで既に
+     発生している。ここでは「塞がれている」ことを実況で知らせるだけ */
+  const blockedNow = aheadGap > 0.5 && aheadGap < 3.6 && Math.abs(aheadLatDiff) < 1.02;
+  if (blockedNow && myDist > 60 && !myFinished) {
+    myBlockedT += dt;
+    if (myBlockedT > 2.5 && now - myBlockedShownAt > 20000) { myBlockedShownAt = now; sayComment('前が塞がっている…進路を探せ！'); }
+  } else myBlockedT = 0;
   if (now < whipUntil) target *= 1.18; // ムチ（1人用: 1.1秒 ×1.18）
   if (myGateT > 0) { myGateT -= dt; target = Math.min(target, 4.2 * SPEED_MULT); } // ゲート出遅れ中は加速できない（1人用と同一。キャップは倍率連動）
   target = Math.min(target, 24.0 * SPEED_MULT);
@@ -4653,6 +4809,44 @@ function raceLoop(now) {
     if (nick === myName) return;
     smoothRunner(r, nick, rawDt, now);
   });
+  /* ラップ計測（フェーズ44）: 全頭の200m通過を記録する（自分は物理距離、
+     他馬は補間距離。誤差は表示精度の範囲）。自分の通過はトーストで表示し、
+     先頭の折り返し通過は JRA 風のラップ実況に使う。結果画面のラップ一覧は
+     サーバー確定値（standings.laps）が正で、こちらはライブ表示専用 */
+  if (racing) {
+    const leadNow = leaderNick();
+    runners.forEach((r, nick) => {
+      const isMe = nick === myName && !watchMode;
+      const d = isMe ? myDist : r.smoothDist;
+      const spd = isMe ? mySpeed : (r.animSpeed || 12);
+      let tr = lapTrack.get(nick);
+      if (!tr) { tr = { next: 200, laps: [] }; lapTrack.set(nick, tr); }
+      while (tr.next < RACE_DIST && d >= tr.next) {
+        const over = d - tr.next;
+        const ct = Math.max(0, raceClock - over / Math.max(spd, 0.1));
+        const prev = tr.laps.length ? tr.laps[tr.laps.length - 1] : 0;
+        tr.laps.push(ct);
+        const mark = tr.next; tr.next += 200;
+        if (isMe || (watchMode && nick === leadNow)) showLapToast(mark, ct - prev, ct, isMe ? '' : (r.horseName || ''));
+        if (nick === leadNow && mark === RACE_DIST / 2 && !cmFlags.has('halfway')) { cmFlags.add('halfway'); announceHalfway(ct, mark); }
+      }
+    });
+    /* 近いライバルの蹄音（フェーズ44）: 一番近い他馬の完歩に合わせて、
+       距離で音量・音質が変わり、左右の位置で定位する蹄音を重ねる。
+       自分の蹄音（歩様同期の sfx('gallop')）とは別レイヤー */
+    if (!watchMode) {
+      let nearR = null, nearD = 1e9;
+      runners.forEach((r, nick) => { if (nick === myName) return; const dd = Math.abs(r.smoothDist - myDist); if (dd < nearD) { nearD = dd; nearR = r; } });
+      if (nearR && nearD < 30 && mySpeed > 4) {
+        const cyc = Math.floor(nearR.phase / (Math.PI * 2));
+        if (nearR._hoofCyc !== cyc) {
+          nearR._hoofCyc = cyc;
+          const vol = 0.30 * Math.pow(1 - nearD / 30, 1.4) + 0.02;
+          if (vol > 0.03) noiseHitPan(0.08, Math.max(240, 520 - nearD * 9), vol, clamp((laneToLat(nearR.smoothLane) - myLat) * 0.22, -0.8, 0.8));
+        }
+      }
+    }
+  }
   updateVisOffsets(rawDt);
   recordReplay(rawDt);
   updateGateDoors(rawDt);
@@ -5064,6 +5258,28 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
       scene: crowdScene(),
     }),
     crowdTargetOf: (s, goalAgo) => +crowdTargetLevel(s, goalAgo == null ? null : goalAgo).toFixed(3),
+    /* フェーズ44検証用: 馬の命（尾ボーンの現在姿勢）・ラップ記録・クセ・
+       カメラ揺れ設定を数値で読む */
+    lifeProbe: () => {
+      const m = horseMeshes.get(myName) || [...horseMeshes.values()][0];
+      if (!m || !m.userData.bones) return null;
+      const tq = m.userData.bones.tail[2] ? m.userData.bones.tail[2].quaternion : null;
+      const vis = m.userData.vis;
+      const aq = vis && vis.riderBones && vis.riderBones.RightForeArm ? vis.riderBones.RightForeArm.quaternion : null;
+      return {
+        tail: tq ? [+tq.x.toFixed(4), +tq.y.toFixed(4), +tq.z.toFixed(4), +tq.w.toFixed(4)] : null,
+        arm: aq ? [+aq.x.toFixed(4), +aq.y.toFixed(4), +aq.z.toFixed(4), +aq.w.toFixed(4)] : null,
+        lifeT: +(m.userData.lifeT || 0).toFixed(2),
+      };
+    },
+    lapProbe: () => {
+      const out = {};
+      lapTrack.forEach((v, k) => { out[k] = v.laps.map(x => +x.toFixed(2)); });
+      return { laps: out, toast: ($('lapToast') || {}).textContent || '', toastShown: ($('lapToast') || {}).style ? $('lapToast').style.display === 'block' : false };
+    },
+    quirkOf: (num) => horseQuirkOf({ num }),
+    shakeOn: () => camShakeOn,
+    paceVerdictOf: (laps, t, d) => paceVerdictOf(laps, t, d),
     crowdPulseTry: () => { crowdPulse(); return crowd ? crowd.pulseAt != null : 'fallback'; },
     crowdStopTry: () => { crowdStop(); return !crowd; },
     // 検証用（フェーズ30）: 描画負荷の棚卸しと間引き/動的解像度の状態
@@ -5216,6 +5432,84 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
 /* フェーズ30: パフォーマンス計測カウンタ（__km.perfProbe で公開） */
 const perfStats = { mixerCalls: 0, mixerSkipped: 0, bridleSkipped: 0 };
 const _umP = { x: 0, z: 0, dx: 0, dz: 0, t: 0 }, _umPA = { x: 0, z: 0, dx: 0, dz: 0, t: 0 }, _umPB = { x: 0, z: 0, dx: 0, dz: 0, t: 0 };
+/* ---------- 生き物らしさ（フェーズ44） ----------
+   実モデル（Bay Horse / 騎手GLB）の既存ボーンへ、アニメーション・ポーズの
+   上に微回転を重ねるだけの演出。後付けの図形パーツは一切足さない。
+   馬: 尾の揺れ・首と頭の頷き（たてがみは首ボーンに従うため一緒に揺れる）・
+       耳のピクッ・静止時の呼吸とゴール後の息づかい（胸と顎）。
+   騎手: 完歩ごとの手綱さばき（両手を送る）・ムチを打つ右腕・追い込みの前傾。
+   どちらも「ミキサー/ポーズが書き直した直後に1回だけ重ねる」ため、
+   間引きフレームでは前回の値が保持されるだけで蓄積はしない */
+const _lifeQ = new THREE.Quaternion(), _lifeE = new THREE.Euler();
+function applyHorseLife(mesh, dt, spd, ph, finishedAgo) {
+  const B = mesh.userData.bones; if (!B) return;
+  mesh.userData.lifeT = (mesh.userData.lifeT || 0) + dt;
+  const t = mesh.userData.lifeT, seed = mesh.userData.lifeSeed || 0;
+  const sf = clamp(spd / 17, 0, 1.15);
+  const mul = (b, x, y, z) => { if (b) b.quaternion.multiply(_lifeQ.setFromEuler(_lifeE.set(x, y, z))); };
+  // 尾: 歩様と風で揺れる
+  for (let i = 0; i < B.tail.length; i++) {
+    mul(B.tail[i],
+      Math.sin(t * 2.2 + seed + i * 0.5) * 0.030 * (0.4 + sf),
+      0,
+      Math.sin(t * 1.6 + seed * 1.3 + i * 0.6) * 0.075 * (0.35 + sf));
+  }
+  // 首・頭: ギャロップの頷きに小さく同期＋静止時の小さな揺れ
+  mul(B.neck[1], Math.sin(ph - 0.9) * 0.035 * sf, 0, Math.sin(t * 0.7 + seed) * 0.008);
+  mul(B.head, Math.sin(ph - 1.3) * 0.022 * sf, Math.sin(t * 0.43 + seed * 2.1) * 0.02, 0);
+  // 耳: たまに片耳がピクッと動く
+  const ud = mesh.userData;
+  if (ud.earT < 0 && t > (ud.earNext || 0)) { ud.earT = 0; ud.earSide = Math.random() < 0.5 ? 0 : 1; ud.earNext = t + 1.5 + Math.random() * 4; }
+  if (ud.earT >= 0) {
+    ud.earT += dt;
+    const k = ud.earT / 0.28;
+    if (k >= 1) ud.earT = -1;
+    else mul(ud.earSide ? B.earR : B.earL, 0, 0, Math.sin(k * Math.PI) * 0.35 * (ud.earSide ? -1 : 1));
+  }
+  // 呼吸: 静止時は胸でゆっくり、ゴール直後は顎を開いて速く（息づかい）。
+  // 時間とともに落ち着く（約25秒で通常の呼吸へ）
+  if (spd < 0.5) {
+    const pant = finishedAgo != null && finishedAgo >= 0 && finishedAgo < 25;
+    const rate = pant ? Math.max(0.55, 1.15 - finishedAgo * 0.024) : 0.30;
+    const amp = pant ? 0.045 : 0.018;
+    mul(B.chest, Math.sin(t * Math.PI * 2 * rate + seed) * amp, 0, 0);
+    if (pant) mul(B.jaw, 0.09 + 0.06 * Math.sin(t * Math.PI * 2 * rate + seed), 0, 0);
+    else mul(B.jaw, 0.015 + 0.012 * Math.sin(t * Math.PI * 2 * rate + seed), 0, 0);
+  }
+}
+const _baseQ = new THREE.Quaternion(), _baseQ2 = new THREE.Quaternion(), _baseE = new THREE.Euler();
+function riderBoneBase(vis, name) {
+  // 一人称の腕ポーズ差分が入っている間はそちらを基準にする（applyRiderArmDelta と同じ計算）
+  if (vis._fpArm && RIDER_FP_ARM[name]) {
+    const bind = riderBindQuats()[name];
+    if (bind) {
+      const base = RIDER_POSE[name] || [0, 0, 0], ex = RIDER_FP_ARM[name];
+      return _baseQ.copy(bind).multiply(_baseQ2.setFromEuler(_baseE.set(base[0] + ex[0], base[1] + ex[1], base[2] + ex[2], 'XYZ')));
+    }
+  }
+  return vis.riderBase ? vis.riderBase[name] : null;
+}
+function setRiderBone(vis, name, ex, ey, ez) {
+  const b = vis.riderBones && vis.riderBones[name]; if (!b) return;
+  const base = riderBoneBase(vis, name); if (!base) return;
+  b.quaternion.copy(base).multiply(_lifeQ.setFromEuler(_lifeE.set(ex, ey, ez)));
+}
+function applyRiderLife(vis, c) {
+  if (!vis.riderBones || !vis.riderBase) return;
+  // 手綱さばき: 完歩ごとに両手を小さく送る（馬の口に合わせて手を出す動き）
+  const pump = Math.sin(c.ph) * 0.055 * c.sf, pumpA = Math.sin(c.ph) * 0.028 * c.sf;
+  setRiderBone(vis, 'LeftForeArm', pump, 0, 0);
+  setRiderBone(vis, 'RightForeArm', pump * 0.92, 0, 0);
+  setRiderBone(vis, 'LeftArm', pumpA, 0, 0);
+  // ムチ: 自分はムチ効果中だけ、NPC は直線の仕掛け所で周期的に打つ見た目
+  let w = -1;
+  if (c.isMe) { const now = performance.now(); if (now < whipUntil) w = 1 - (whipUntil - now) / 1100; }
+  else if (c.spd > 14.5 && c.remain < 430 && c.remain > 40) { const cyc = (c.tNow + (vis.whipSeed || 0)) % 2.4; if (cyc < 1.0) w = cyc; }
+  if (w >= 0) { const s = Math.sin(Math.min(1, w * 1.15) * Math.PI); setRiderBone(vis, 'RightArm', pumpA - 0.55 * s, 0, -0.30 * s); }
+  else setRiderBone(vis, 'RightArm', pumpA * 0.92, 0, 0);
+  // 追い込みの前傾を背骨でも少し重ねる（グループ回転の前傾と併用）
+  setRiderBone(vis, 'Spine2', c.crouch * 0.10, 0, 0);
+}
 function updateMeshes(dt) {
   initDust();
   const goingDustMul = (typeof raceGoing !== 'undefined' && raceGoing) ? (raceGoing.id === 'ju' ? 0.25 : raceGoing.id === 'yaya' ? 0.55 : 1.0) : 1.0;
@@ -5255,7 +5549,7 @@ function updateMeshes(dt) {
       let nearby = 0;
       runners.forEach((o, on) => { if (on !== nick && Math.abs((on === myName ? myDist : o.smoothDist) - d) < 7) nearby++; });
       const densityMul = Math.min(2.0, 1 + nearby * 0.18);
-      let rate = (spd - 5) * 1.15 * densityMul * goingDustMul * (isMe ? 0.4 : 1) * (!isMe && dc > 60 ? 0.5 : 1);
+      let rate = (spd - 5) * 1.15 * 1.3 * densityMul * goingDustMul * (isMe ? 0.4 : 1) * (!isMe && dc > 60 ? 0.5 : 1); // フェーズ44: 砂ぼこりを少し増やす（×1.3。プール1500に対して定常約1000で収まる範囲）
       mesh.userData.dustAcc = (mesh.userData.dustAcc || 0) + rate * dt;
       const back = isMe ? 2.1 : 1.35;
       while (mesh.userData.dustAcc >= 1) {
@@ -5297,6 +5591,8 @@ function updateMeshes(dt) {
         perfStats.mixerCalls++;
       }
     }
+    // 生き物らしさ（フェーズ44）: ミキサーがボーンを書き直した直後に微回転を重ねる
+    if (doAnim) applyHorseLife(mesh, adt, spd, isMe ? myPhase : r.phase, finishTimes.has(nick) ? raceClock - finishTimes.get(nick) : null);
     if (mesh.userData.fallback) {
       mesh.children.forEach(c => { if (c.name === 'leg') c.rotation.x = Math.sin(raceClock * 10 + r.phase) * 0.5; });
     }
@@ -5338,6 +5634,8 @@ function updateMeshes(dt) {
         const side = (-p.x / cl) * rightX + (-p.z / cl) * rightZ;
         vis.jock.rotation.z = leanMag * (side >= 0 ? 1 : -1);
       } else vis.jock.rotation.z = 0;
+      // 騎手の命（フェーズ44）: 手綱さばき・ムチ・前傾をボーンで重ねる（手綱は手の位置に追従する）
+      applyRiderLife(vis, { ph, sf: sfH, isMe, spd, remain: RACE_DIST - d, crouch, tNow: performance.now() / 1000 });
       // 手綱の追従計算は遠方では間引く（細い線分で遠方では差が見えない。自馬は常時）
       if (racing || d > 0) { if (isMe || dc <= 45 || doAnim) vis.updateBridle(); else perfStats.bridleSkipped++; }
     }
@@ -5443,6 +5741,22 @@ function updateCamera(dt) {
   camera.rotation.z += clamp(-latVel * 0.028, -0.05, 0.05)
     - Math.sin(myPhase) * 0.004 * sf
     - (isCornerAt(myDist) ? 0.014 * sf : 0);
+  /* 疾走感の微振動と風のブレ（フェーズ44）: 歩様同期の揺れ（既存）とは別の
+     高周波のごく小さな振動。酔い配慮で振幅は極小（位置 0.006m・回転
+     0.0016rad）に抑え、設定で完全に切れる（km_shake）。接触でバランスを
+     崩した直後は一瞬だけ大きめの衝撃が入る（フェーズ44の不利イベント連動） */
+  const nowC = performance.now();
+  if (camShakeOn && mySpeed > 8) {
+    const k = clamp(mySpeed / 17, 0, 1.15);
+    camera.position.y += Math.sin(nowC * 0.043) * 0.006 * k;
+    camera.rotation.z += Math.sin(nowC * 0.037 + 1.7) * 0.0016 * k;
+    camera.rotation.x += Math.sin(nowC * 0.031 + 0.4) * 0.0012 * k;
+  }
+  if (nowC < myJoltUntil) {
+    const jk = (myJoltUntil - nowC) / 450;
+    camera.position.y -= 0.05 * jk * jk;
+    camera.rotation.z += 0.02 * jk * jk * Math.sin(nowC * 0.09);
+  }
   const targetFov = 66 + sf * 7 + (paceKey === 'pushL' ? 2.5 : 0);
   if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix(); }
   // 自分の騎手は一人称では腕＋手綱だけ描く（頭・首・胴体は出さない。フェーズ24）
@@ -5728,6 +6042,53 @@ function updateGuide() {
     return guideDisplay('スタミナが減ってきた。『おさえる』で少し回復、『馬なり』で温存できる');
   }
 }
+/* ラップ表示（フェーズ44）: 200m通過のたびに小さなピルで「通過タイム＋
+   そのラップ」を知らせる（自分／観戦時は先頭）。実況ピルとは別要素で、
+   HUD のレイアウトは動かさない */
+function showLapToast(mark, split, cum, name) {
+  const el = $('lapToast'); if (!el) return;
+  el.textContent = `${name ? name + ' ' : ''}${mark}m通過 ${fmtRaceTime(cum)}（ラップ ${split.toFixed(1)}）`;
+  el.style.display = 'block';
+  clearTimeout(lapToastTimer);
+  lapToastTimer = setTimeout(() => { el.style.display = 'none'; }, 2800);
+}
+/* ペース判定（フェーズ44）: 累積ラップから前半/後半の平均ラップを比べて
+   JRA 風に分類する。戻り値は表示文字列（材料が無ければ null） */
+function paceVerdictOf(cumLaps, totalTime, raceDist) {
+  if (!Array.isArray(cumLaps) || !cumLaps.length || !totalTime || !raceDist) return null;
+  const halfMark = raceDist / 2, idx = halfMark / 200 - 1;
+  if (idx < 0 || idx >= cumLaps.length) return null;
+  const t1 = cumLaps[idx], t2 = totalTime - t1;
+  if (!(t1 > 0) || !(t2 > 0)) return null;
+  const avg1 = t1 / (halfMark / 200), avg2 = t2 / (halfMark / 200);
+  const diff = avg2 - avg1;
+  const label = diff > 0.35 ? 'ハイペース（前半に飛ばした展開）' : diff < -0.35 ? 'スローペース（後半勝負の展開）' : '平均ペース';
+  return { text: `前半${halfMark}m ${fmtRaceTime(t1)} ／ 後半${halfMark}m ${fmtRaceTime(t2)} ― ${label}`, label };
+}
+/* 折り返し地点のラップ実況（フェーズ44: JRA 風） */
+function announceHalfway(ct, mark) {
+  const avgLap = ct / (mark / 200);
+  const verdict = avgLap <= 11.2 ? 'ハイペース' : avgLap >= 12.4 ? 'スローペース' : '平均ペース';
+  sayComment(`前半${mark}mは${fmtRaceTime(ct)}、${verdict}で流れています`);
+}
+/* サーバー発の小さな不利イベント（フェーズ44）: NPC のつまずき・前詰まりを
+   実況で知らせる。自分自身か、自分の近く（35m以内）で起きたものだけを出し、
+   5秒に1回までに抑える（結果に影響する物理はサーバー側で完結している） */
+function onIncident(m) {
+  if (!racing || replayMode) return;
+  const now = performance.now();
+  if (now - lastIncidentAt < 5000) return;
+  const r = runners.get(m.nickname);
+  const name = m.nickname === myName ? 'あなた' : ((r && r.horseName) || m.nickname);
+  let near = m.nickname === myName;
+  if (!near && r) {
+    const fd = watchMode ? ((runners.get(leaderNick()) || {}).smoothDist || 0) : myDist;
+    near = Math.abs(r.smoothDist - fd) < 35;
+  }
+  if (!near) return;
+  lastIncidentAt = now;
+  sayComment(m.kind === 'stumble' ? `${name}、接触でバランスを崩した！` : `${name}、前が塞がって進路がない！`);
+}
 /* 実況（1人用と同位置・同スタイルのピル表示。文言は簡易生成） */
 function updateCommentary() {
   const now = performance.now();
@@ -5736,7 +6097,12 @@ function updateCommentary() {
   let text = '';
   const sorted = [...runners.entries()].map(([nick, r]) => ({ nick, d: nick === myName ? myDist : r.dist })).sort((a, b) => b.d - a.d);
   const leader = sorted[0];
-  if (leader && leader.nick !== lastLeader && raceClock > 3) { text = `先頭は${leader.nick}！`; lastLeader = leader.nick; }
+  /* JRA 風の言い回し追加（フェーズ44）: 発走・ペースの変化・直線の叩き合い。
+     一度きりのものは cmFlags で抑え、実況が騒がしくなりすぎないようにする */
+  if (raceClock > 0.4 && raceClock < 3 && !cmFlags.has('start')) { cmFlags.add('start'); text = 'スタートしました！各馬一斉に飛び出しました'; }
+  else if (leader && leader.nick !== lastLeader && raceClock > 3) { text = `先頭は${leader.nick}！`; lastLeader = leader.nick; }
+  else if (remain <= 820 && remain > 760 && paceHeat > 0.25 && !cmFlags.has('paceUp')) { cmFlags.add('paceUp'); text = 'ペースが上がってきました！先行勢が押しています'; }
+  else if (remain < 220 && remain > 0 && sorted[1] && (sorted[0].d - sorted[1].d) < 3 && !cmFlags.has('duel')) { cmFlags.add('duel'); text = '横一線の叩き合い！どちらも譲らない！'; }
   else if (remain <= 410 && remain > 380) text = '最後の直線！残り400m！';
   else if (remain <= 60 && remain > 0) text = 'ゴールまであとわずか！';
   else if (myFinished) text = 'ゴールイン！';
@@ -5893,6 +6259,26 @@ function showResults(m) {
     $('resultTable').innerHTML = '<tr><th>着順</th><th>騎手</th><th>馬</th><th>タイム/賞金</th></tr>' +
       standings.map(x => `<tr${x.nickname === myName ? ' style="background:rgba(255,213,79,.25)"' : ''}><td>${x.place}着${x.rawPlace && x.rawPlace !== x.place ? `<small>（${x.rawPlace}位入線）</small>` : ''}</td><td>${x.jockey || x.nickname}</td><td>${x.horseName}${(x.fouls || 0) > 0 ? ` <small>⚠️反則${x.fouls}回</small>` : ''}</td><td>${x.time != null ? fmtRaceTime(x.time) : '—'}${x.prize ? ' ／ +' + fmtG(x.prize) + 'G' : ''}</td></tr>`).join('');
     $('finalTime').textContent = !isWatch && me ? `あなたのタイム ${fmtRaceTime(me.time)} ／ 馬場 ${meta.going ? meta.going.name : ''} ／ 反則 ${me.fouls || 0}回` : '';
+    /* ラップ一覧とペース判定（フェーズ44）: サーバー確定の累積ラップ
+       （standings.laps）から200mごとの区間タイムを出す。上位3頭＋自分 */
+    const lapCard = $('lapCard');
+    const winner = standings[0];
+    const pv = winner && winner.laps && winner.laps.length ? paceVerdictOf(winner.laps, winner.time, meta.distance || RACE_DIST) : null;
+    const lapRows = [];
+    const seenNick = new Set();
+    const lapRow = (x, tag) => {
+      if (!x || x.time == null || !x.laps || !x.laps.length || seenNick.has(x.nickname)) return; // 未完走（タイムなし）はラップ行を出さない
+      seenNick.add(x.nickname);
+      const splits = x.laps.map((c, i) => (c - (i ? x.laps[i - 1] : 0)).toFixed(1)).join(' - ');
+      lapRows.push(`${tag} <b>${x.horseName}</b>: ${splits}`);
+    };
+    standings.slice(0, 3).forEach((x, i) => lapRow(x, ['🥇', '🥈', '🥉'][i]));
+    if (me) lapRow(me, '🐴 あなた');
+    if (pv || lapRows.length) {
+      lapCard.classList.remove('hidden');
+      $('paceVerdict').textContent = pv ? `ペース判定: ${pv.text}` : '';
+      $('lapBody').innerHTML = lapRows.join('<br>');
+    } else lapCard.classList.add('hidden');
     $('btnReplay').classList.toggle('hidden', replayFrames.length < 10);
     const cb = $('btnCloseReplay');
     cb.classList.toggle('hidden', !closeInfo || replayFrames.length < 10);
