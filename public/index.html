@@ -278,6 +278,82 @@
     #raceWrap #distSec { font-size:13.5px; margin-left:5px; }
     #raceWrap #distTrack { margin-top:7px; }
   }
+  /* 横画面案内（フェーズ43）: 縦向きのタッチ端末でレースが始まったときだけ
+     数秒出す小さなトースト。操作は妨げない（pointer-events:none・自動で消える） */
+  #raceWrap #rotateHint { position:absolute; left:50%; top:42%; transform:translate(-50%,-50%) rotate(0deg); z-index:10; background:rgba(10,18,28,.88); border:1.5px solid rgba(255,213,79,.75); color:#fff; border-radius:999px; padding:10px 20px; font-size:15px; font-weight:900; white-space:nowrap; pointer-events:none; display:none; box-shadow:0 8px 24px rgba(0,0,0,.4); }
+  #raceWrap #rotateHint.on { display:block; animation:rotHintIn .3s ease-out; }
+  @keyframes rotHintIn { 0% { opacity:0; transform:translate(-50%,-50%) scale(.85); } 100% { opacity:1; transform:translate(-50%,-50%) scale(1); } }
+  /* ===== スマホ横画面（フェーズ43）: 高さの低い横向き画面専用レイアウト =====
+     縦画面・PCは従来どおり（このブロックは orientation:landscape かつ
+     max-height:500px のときだけ効く）。レース画面が本命:
+     - 上部HUDは「順位+メーター」と「残り距離」を横並びにして高さを約1/3に圧縮
+     - ガイドバーはHUD直下の上部へ移し、視界中央を塞がない
+     - 操作系は左右端に寄せ、ペースボタンは中央に細くまとめる
+     - ノッチ対策に safe-area-inset を左右へ足す */
+  @media (orientation: landscape) and (max-height: 500px){
+    /* --- レース上部HUD: 横並び2カラム + レースバー --- */
+    #raceWrap .hud { display:flex; flex-wrap:wrap; gap:6px 8px; padding:6px calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); }
+    #raceWrap .hud-row { flex:1 1 420px; min-width:0; gap:6px; }
+    #raceWrap #rankPlate { min-width:62px; max-width:84px; padding:4px 6px; }
+    #raceWrap #rankNum { font-size:23px; }
+    #raceWrap #rankNum small { font-size:13px; }
+    #raceWrap #rankLabel { font-size:10px; }
+    #raceWrap .meters { padding:5px 8px; gap:3px; max-width:none; }
+    #raceWrap .meter-line { font-size:11px; gap:6px; }
+    #raceWrap .meter-line .tag { width:48px; font-size:10.5px; }
+    #raceWrap .meter-val { width:52px; font-size:11px; }
+    #raceWrap .bar { height:10px; }
+    #raceWrap .tagrow { height:21px; flex-wrap:nowrap; overflow:hidden; gap:4px; }
+    #raceWrap #secTag, #raceWrap #laneTag, #raceWrap #slipTag, #raceWrap .tagrow .tag { font-size:10px; padding:1px 7px; white-space:nowrap; }
+    #raceWrap #msgPlate { width:100px; height:44px; font-size:12px; }
+    #raceWrap #distBig { flex:0 1 292px; margin-top:0; padding:4px 10px 13px; border-radius:12px; align-self:flex-start; }
+    #raceWrap .db-label { font-size:12px; }
+    #raceWrap #distNum { font-size:25px; }
+    #raceWrap .db-unit { font-size:13px; }
+    #raceWrap #distSec { font-size:12px; margin-left:6px; }
+    #raceWrap #distTrack { height:8px; margin-top:5px; }
+    #raceWrap #distCursor { height:16px; top:-4px; }
+    #raceWrap .dmk em { font-size:9px; }
+    /* 横画面では残り距離プレートが約290px幅まで細くなるため、近接する
+       第3/第4コーナーのラベル同士が重なる。目盛り線は残し文字だけ隠す
+       （現在の区間名はタグ行の secTag にも常時出ている） */
+    #raceWrap #distTrack .dmk:nth-of-type(1) em, #raceWrap #distTrack .dmk:nth-of-type(2) em { display:none; }
+    #raceWrap #raceBar { flex:1 1 100%; height:8px; margin-top:0; }
+    #raceWrap #raceBar .dot { width:9px; height:9px; }
+    #raceWrap #raceBar .dot.me { width:12px; height:12px; }
+    /* --- ガイド/実況: ガイドバーはHUD直下、実況ピルは操作系の直上へ --- */
+    #raceWrap #guideBar { top:122px; bottom:auto; max-width:68vw; font-size:12px; padding:4px 12px; border-radius:10px; }
+    #raceWrap #commentary { bottom:110px; font-size:12px; }
+    #raceWrap #guide { bottom:142px; font-size:12px; }
+    /* --- 操作系: 左右端に寄せて低く --- */
+    #raceWrap #controls { padding:6px calc(8px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); gap:8px; }
+    #raceWrap .pace-group { flex:0 1 500px; gap:5px; }
+    #raceWrap .ctl { min-height:48px; font-size:12.5px; border-radius:14px; padding:4px 2px; }
+    #raceWrap .ctl small { font-size:8.5px; }
+    #raceWrap .steer { width:56px; height:58px; font-size:21px; border-radius:14px; }
+    #raceWrap .steer small { font-size:8.5px; white-space:nowrap; }
+    #raceWrap #lookBar { bottom:72px; }
+    #raceWrap .lookbtn { min-height:32px; font-size:11.5px; padding:4px 10px; }
+    /* --- レース中の付帯UI --- */
+    #raceWrap #countdown { font-size:min(46vh,160px); padding-top:4vh; }
+    #raceWrap #countdown .cd-go { font-size:min(36vh,124px); }
+    #raceWrap #goalFlash { top:36%; }
+    #gateUI { top:5%; width:min(430px,78vw); padding:10px 14px; }
+    #gateUI button { padding:9px; }
+    #gateTrack { margin:8px 0 4px; }
+    #skipBtn { top:112px; padding:7px 10px; font-size:12px; }
+    #watchExit { top:112px; padding:7px 10px; font-size:12px; }
+    #camBar { bottom:calc(8px + env(safe-area-inset-bottom)); }
+    #replayBar { bottom:calc(72px + env(safe-area-inset-bottom)); }
+    #replayHint { bottom:calc(40px + env(safe-area-inset-bottom)); }
+    #raceWrap #rotateHint { top:50%; font-size:13.5px; padding:8px 16px; }
+    /* --- メニュー系: 破綻させず詰める（大きな再設計はしない） --- */
+    .panel { padding:10px 16px 24px; }
+    .panel h1 { font-size:20px; margin:8px 0 8px; }
+    #previewCanvas { height:150px; }
+    #settingsModal .box { max-height:94vh; overflow-y:auto; }
+    .stickyStart { padding:5px 2px 7px; }
+  }
 </style>
 </head>
 <body>
@@ -461,6 +537,7 @@
   <div id="commentary"></div>
   <div id="guide"></div>
   <div id="guideBar"></div>
+  <div id="rotateHint">📱 横画面にすると、もっと見やすくなります</div>
   <div id="camBar">
     <button data-cam="auto" class="on">📺 放送</button><button data-cam="leader">🏇 先頭集団</button><button data-cam="bet">🎫 買い目の馬</button><button data-cam="sky">🦅 上空</button><button data-cam="free">🎥 自由</button>
   </div>
@@ -486,6 +563,7 @@
     <button class="lookbtn" id="btnLookL" type="button">👀◀ 左を見る</button>
     <button class="lookbtn" id="btnLookB" type="button">後ろを見る</button>
     <button class="lookbtn" id="btnLookR" type="button">右を見る ▶👀</button>
+    <button class="lookbtn" id="btnFs" type="button">⛶ 全画面</button>
   </div>
   <div id="controls">
     <button class="steer" id="btnLeft" type="button">◀<small>左へ抜く</small></button>
@@ -606,7 +684,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase42';
+const CLIENT_BUILD = 'phase43';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -3178,6 +3256,26 @@ function applyRaceMeta(meta) {
   setMark(marks[2], (d - 400) / d);
   positionGate();
 }
+/* 横画面の案内（フェーズ43）: 縦向きのタッチ端末でレースに入ったときだけ、
+   セッションに1回・5秒間だけ小さく出す。強制はしない（回転は任意）。
+   横向きに変えたら即座に消す。 */
+let rotateHintShown = false, rotateHintTimer = 0;
+function maybeShowRotateHint() {
+  if (rotateHintShown) return;
+  const portrait = window.matchMedia('(orientation: portrait)').matches;
+  const touch = window.matchMedia('(pointer: coarse)').matches || ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+  if (!portrait || !touch) return;
+  rotateHintShown = true;
+  const el = $('rotateHint'); if (!el) return;
+  el.classList.add('on');
+  clearTimeout(rotateHintTimer);
+  rotateHintTimer = setTimeout(() => el.classList.remove('on'), 5000);
+}
+try {
+  const mqLand = window.matchMedia('(orientation: landscape)');
+  const hideHint = e => { if (e.matches) { const el = $('rotateHint'); if (el) el.classList.remove('on'); } };
+  if (mqLand.addEventListener) mqLand.addEventListener('change', hideHint); else if (mqLand.addListener) mqLand.addListener(hideHint);
+} catch (e) { /* 案内は補助機能なので失敗してもレースに影響させない */ }
 /* レース画面の準備（カウントダウン／タイミング合わせ共通） */
 function prepareRaceView(m) {
   initThree();
@@ -3188,6 +3286,7 @@ function prepareRaceView(m) {
   $('screenResult').classList.add('hidden'); $('screenBet').classList.add('hidden');
   $('raceWrap').classList.remove('hidden');
   $('walletBar').classList.add('hidden'); // レース中はホームの残高バーを出さない（1人用と同じ）
+  maybeShowRotateHint(); // フェーズ43: 縦向きタッチ端末なら横画面を小さく案内
   // モード別のUI: 観戦はカメラバー＋スキップ＋退出、騎手は操作系
   $('camBar').style.display = watchMode ? 'flex' : 'none';
   $('watchExit').style.display = watchMode ? '' : 'none';
@@ -4905,6 +5004,23 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
         rbState: { ...rbState },
       };
     },
+    // 検証用（フェーズ43）: 横画面レイアウトの実測（HUD占有・視界・ボタンの収まり）
+    phase43Probe: () => {
+      const R = id => { const e = document.getElementById(id); if (!e) return null; const b = e.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), w: Math.round(b.width), h: Math.round(b.height) }; };
+      const hud = document.querySelector('#raceWrap .hud');
+      const hudB = hud ? Math.round(hud.getBoundingClientRect().bottom) : null;
+      const ctl = R('controls');
+      return {
+        vw: innerWidth, vh: innerHeight,
+        landMq: matchMedia('(orientation: landscape) and (max-height: 500px)').matches,
+        hudBottom: hudB, controlsTop: ctl ? ctl.top : null,
+        viewRatio: (hudB != null && ctl) ? +(((ctl.top - hudB) / innerHeight).toFixed(2)) : null,
+        distBig: R('distBig'), guideBar: { ...R('guideBar'), on: $('guideBar').classList.contains('on') },
+        btnLeft: R('btnLeft'), btnRight: R('btnRight'),
+        rotateHintShown: $('rotateHint') ? $('rotateHint').classList.contains('on') : null,
+        fsBtnInLookBar: !!$('btnFs'),
+      };
+    },
     // 検証用（フェーズ35）: ゲートタイミング合わせフェーズの状態
     gateProbe: () => ({
       gatePhase, gatePressed, gatePending: gatePending ? { ...gatePending } : null,
@@ -5662,6 +5778,15 @@ function bindHold(el, set) {
 }
 bindHold($('btnLeft'), v => steerL = v);
 bindHold($('btnRight'), v => steerR = v);
+/* 全画面トグル（フェーズ43）: 横画面と組み合わせて視界を最大化するための任意操作。
+   対応しない環境・失敗時は静かに何もしない */
+$('btnFs').onclick = () => {
+  try {
+    if (document.fullscreenElement) { const p = document.exitFullscreen(); if (p && p.catch) p.catch(() => {}); }
+    else if (document.documentElement.requestFullscreen) { const p = document.documentElement.requestFullscreen(); if (p && p.catch) p.catch(() => {}); }
+  } catch (e) { /* フルスクリーン不可の環境では無視 */ }
+  sfx('click');
+};
 bindHold($('btnLookL'), v => lookHeld = v ? 'L' : (lookHeld === 'L' ? null : lookHeld));
 bindHold($('btnLookR'), v => lookHeld = v ? 'R' : (lookHeld === 'R' ? null : lookHeld));
 bindHold($('btnLookB'), v => lookHeld = v ? 'B' : (lookHeld === 'B' ? null : lookHeld));
