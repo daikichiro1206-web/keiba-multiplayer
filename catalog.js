@@ -1708,10 +1708,42 @@ function betWon(type, picks, order) {
   return false;
 }
 
+/* 勝負服カスタム（フェーズ48）: プレイヤー本人の騎手だけに着せ替える
+   勝負服デザインのショップ目録。色・柄はクライアントの生成テクスチャ
+   （silksTextureFor: pat/jock/acc/slv/helm の5要素）でそのまま描ける範囲に
+   限定し、外部素材は使わない。価格は既存経済（初期所持金10,000G／
+   ガチャ1回1,000G／調教は最大27,500G）に合わせ、序盤でも買える単色
+   300Gから、レア柄10,000Gまで段階をつけた。
+   pat は生成テクスチャの模様キー（plain/stripes-v/stripes-h/sash/dots/
+   halves/diamond/checks）。acc は模様色、slv は袖色、helm は帽子色。 */
+const SILKS_ITEMS = [
+  { id: 'silk-scarlet', name: 'スカーレット（単色）', price: 300, jock: 0xd7263d, helm: 0xf5f0e6, pat: 'plain', acc: 0xf5f0e6, slv: 0xd7263d },
+  { id: 'silk-royal', name: 'ロイヤルブルー（単色）', price: 300, jock: 0x2456a6, helm: 0xf2c230, pat: 'plain', acc: 0xf2c230, slv: 0x2456a6 },
+  { id: 'silk-emerald', name: 'エメラルド（単色）', price: 300, jock: 0x1e8e5a, helm: 0xffffff, pat: 'plain', acc: 0xffffff, slv: 0x1e8e5a },
+  { id: 'silk-violet', name: 'バイオレット（単色）', price: 300, jock: 0x7b1fa2, helm: 0xffd54f, pat: 'plain', acc: 0xffd54f, slv: 0x7b1fa2 },
+  { id: 'silk-stripes-gold', name: '黒×金 縦縞', price: 800, jock: 0x23232a, helm: 0xf2c230, pat: 'stripes-v', acc: 0xf2c230, slv: 0x23232a },
+  { id: 'silk-stripes-sky', name: '白×水色 横縞', price: 800, jock: 0xf2f2f2, helm: 0xf2f2f2, pat: 'stripes-h', acc: 0x38a8d8, slv: 0x38a8d8 },
+  { id: 'silk-sash-red', name: '白地に赤たすき', price: 1500, jock: 0xf5f0e6, helm: 0xd7263d, pat: 'sash', acc: 0xd7263d, slv: 0xd7263d },
+  { id: 'silk-dots-navy', name: '紺×白 水玉', price: 1500, jock: 0x1d3557, helm: 0xf2f2f2, pat: 'dots', acc: 0xf2f2f2, slv: 0x1d3557 },
+  { id: 'silk-halves-rw', name: '赤白ハーフ', price: 1500, jock: 0xd7263d, helm: 0xd7263d, pat: 'halves', acc: 0xf2f2f2, slv: 0xf2f2f2 },
+  { id: 'silk-diamond-gb', name: '緑×黄 ダイヤ', price: 3000, jock: 0x1e7a34, helm: 0x1e7a34, pat: 'diamond', acc: 0xf2c230, slv: 0xf2c230 },
+  { id: 'silk-checks-bw', name: '黒白チェック', price: 3000, jock: 0xf2f2f2, helm: 0x23232a, pat: 'checks', acc: 0x23232a, slv: 0x23232a },
+  { id: 'silk-gold-diamond', name: '金×黒 ダイヤ（レア）', price: 6000, jock: 0xf2c230, helm: 0x17171c, pat: 'diamond', acc: 0x17171c, slv: 0x17171c },
+  { id: 'silk-champion', name: '王者の赤×金たすき（レア）', price: 10000, jock: 0x8e0e1e, helm: 0xf2c230, pat: 'sash', acc: 0xf2c230, slv: 0xf2c230 },
+];
+function silksItemById(id) { return SILKS_ITEMS.find(s => s.id === id) || null; }
+/* 装着中の勝負服デザイン（生成テクスチャ用の5要素）。未装着なら null
+   （= 馬ごとの従来勝負服）。サーバーがレースの出走表に同梱し、他の
+   プレイヤーの画面でもその人の勝負服が見えるようにする。 */
+function silksDefOfItem(item) {
+  return item ? { jock: item.jock, helm: item.helm, pat: item.pat, acc: item.acc, slv: item.slv } : null;
+}
+
 module.exports = {
   HORSES, horseById, horseByName, FIELD_SIZE, STARTER_IDS, INITIAL_BALANCE,
   RACE_INFO, DISTANCES, G1_PRIZE_MULT, G1_PAYOUT_MULT, rollGrade,
   DIST_PRIZE_MULT, prizeForRank, GOING_LIST, rollGoing,
   MISSIONS, RELIEF_THRESHOLD, RELIEF_AMOUNT, AI_JOCKEYS, SEASON_RACES,
   BET_PICK_COUNT, BET_TYPES, computeOdds, oddsForBet, oddsForBetIdx, betWon, mulberry32,
+  SILKS_ITEMS, silksItemById, silksDefOfItem,
 };
