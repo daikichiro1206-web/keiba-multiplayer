@@ -20,7 +20,7 @@ const CAT = require('./catalog');
    混在状態のまま公開され、1200m指定が旧カタログの距離リストに無く黙って2000mに
    化けた。/health と認証応答でこの値を返し、クライアントが不一致を検出して
    画面に警告を出すことで、混在デプロイを即座に可視化する。 */
-const BUILD_VERSION = 'phase46';
+const BUILD_VERSION = 'phase48';
 /* 距離の受理: 数値化してから判定する（文字列 "1200" 等の型違いを黙って
    2000m に化けさせない）。不正値のフォールバック時はログに残す。 */
 function validDistance(v) {
@@ -114,7 +114,13 @@ function hashPassword(password, salt) {
 }
 function publicProfile(nickname) {
   const p = players[nickname];
-  return { nickname, balance: p.balance, unlocked: p.unlocked, wins: p.wins, races: p.races, training: p.training || {}, favorites: Array.isArray(p.favorites) ? p.favorites : [] };
+  return { nickname, balance: p.balance, unlocked: p.unlocked, wins: p.wins, races: p.races, training: p.training || {}, favorites: Array.isArray(p.favorites) ? p.favorites : [], silksOwned: Array.isArray(p.silksOwned) ? p.silksOwned : [], silksEquipped: p.silksEquipped || null };
+}
+/* 装着中の勝負服（フェーズ48）: 生成テクスチャ用のデザイン5要素。
+   未装着なら null（馬ごとの従来勝負服のまま）。 */
+function silksDefOf(p) {
+  if (!p || !p.silksEquipped) return null;
+  return CAT.silksDefOfItem(CAT.silksItemById(p.silksEquipped));
 }
 /* ガチャ（フェーズ39）: 馬の入手は直接購入からガチャへ変更。1回 GACHA_COST G で
    「未所持」の馬だけから抽選する（重複なし）。当たりやすさは格（旧価格帯＝
@@ -180,6 +186,8 @@ function normalizePlayer(p) {
   if (!p.season) p.season = { n: 1, races: 0, wins: {}, prevWins: null, prevSeason: 0 };
   if (!p.training || typeof p.training !== 'object') p.training = {}; // 調教レベル（フェーズ38）
   if (!Array.isArray(p.favorites)) p.favorites = [];               // お気に入り★（フェーズ39）
+  if (!Array.isArray(p.silksOwned)) p.silksOwned = [];             // 勝負服の所持（フェーズ48）
+  if (p.silksEquipped === undefined) p.silksEquipped = null;       // 勝負服の装着中ID（フェーズ48）
   if (!p.grants || typeof p.grants !== 'object') p.grants = {};         // ワンタイム付与の受取記録（フェーズ38）
   if (p.pendingGrade === undefined) p.pendingGrade = null;
   if (p.watchSession === undefined) p.watchSession = null;
@@ -296,13 +304,13 @@ const server = http.createServer((req, res) => {
         if (parsed.token && sessions.has(parsed.token)) {
           const nickname = sessions.get(parsed.token);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ token: parsed.token, profile: publicProfile(nickname), horses: HORSES }));
+          res.end(JSON.stringify({ token: parsed.token, profile: publicProfile(nickname), horses: HORSES, silksItems: CAT.SILKS_ITEMS }));
           return;
         }
         const { nickname, password } = parsed;
         const r = authPlayer(nickname, password);
         res.writeHead(r.error ? 401 : 200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(r.error ? { error: r.error } : { token: r.token, profile: r.profile, horses: HORSES }));
+        res.end(JSON.stringify(r.error ? { error: r.error } : { token: r.token, profile: r.profile, horses: HORSES, silksItems: CAT.SILKS_ITEMS }));
       } catch { res.writeHead(400); res.end('{}'); }
     });
     return;
@@ -343,11 +351,16 @@ const server = http.createServer((req, res) => {
     const field = names.slice(0, FIELD_SIZE);
     const form = {};
     for (const n of field) form[n] = 1 + (Math.random() * 2 - 1) * 0.0035; // 1人用 rollRaceCard と同じ ±0.35%
+    // 枠順抽選（フェーズ47）: 出走表の確定と同時にゲートも抽選し、賭け画面に
+    // 馬番として出す。本番（buildField）もこの抽選をそのまま使う。
+    const gateNums = shuffledGates(field.length);
+    const gates = {};
+    field.forEach((n, i) => { gates[n] = gateNums[i]; });
     const grade = p.pendingGrade || CAT.rollGrade();
     p.pendingGrade = null;
-    p.watchSession = { field, form, grade, distance, betId: null };
+    p.watchSession = { field, form, grade, distance, betId: null, gates };
     persistPlayer(nickname);
-    json(200, { field, form, grade, distance, raceName: CAT.RACE_INFO[distance].name, category: CAT.RACE_INFO[distance].category });
+    json(200, { field, form, gates, grade, distance, raceName: CAT.RACE_INFO[distance].name, category: CAT.RACE_INFO[distance].category });
   })) return;
   // 賭け券購入（1人用 placeBet と同一検証: オッズはサーバー計算、賭け金は100G以上・50G単位、MAXのみ例外）
   if (apiPost('/api/bet', ({ nickname, p, args, json }) => {
@@ -429,6 +442,32 @@ const server = http.createServer((req, res) => {
     if (fav) p.favorites.push(h.id); else p.favorites.splice(i, 1);
     persistPlayer(nickname);
     json(200, { horseId: h.id, favorite: fav, favorites: p.favorites });
+  })) return;
+  // 勝負服カスタム（フェーズ48）: ショップでデザインを購入する。購入・所持・
+  // 装着はすべてサーバー側で確定し、プレイヤーごとに保存される。
+  if (apiPost('/api/silks/buy', ({ nickname, p, args, json }) => {
+    const item = CAT.silksItemById(args.id);
+    if (!item) { json(400, { error: 'その勝負服は存在しません' }); return; }
+    if (!Array.isArray(p.silksOwned)) p.silksOwned = [];
+    if (p.silksOwned.includes(item.id)) { json(400, { error: 'すでに持っています' }); return; }
+    if (p.balance < item.price) { json(400, { error: '所持金が足りません' }); return; }
+    p.balance -= item.price;
+    p.silksOwned.push(item.id);
+    persistPlayer(nickname);
+    json(200, { id: item.id, price: item.price, balance: p.balance, silksOwned: p.silksOwned, profile: publicProfile(nickname) });
+  })) return;
+  // 勝負服の着せ替え（フェーズ48）: id=null で従来（馬ごと）の勝負服に戻す
+  if (apiPost('/api/silks/equip', ({ nickname, p, args, json }) => {
+    if (args.id != null) {
+      const item = CAT.silksItemById(args.id);
+      if (!item) { json(400, { error: 'その勝負服は存在しません' }); return; }
+      if (!Array.isArray(p.silksOwned) || !p.silksOwned.includes(item.id)) { json(400, { error: 'まだ買っていない勝負服です' }); return; }
+      p.silksEquipped = item.id;
+    } else {
+      p.silksEquipped = null;
+    }
+    persistPlayer(nickname);
+    json(200, { silksEquipped: p.silksEquipped, profile: publicProfile(nickname) });
   })) return;
   if (apiPost('/api/missions', ({ p, json }) => json(200, { missions: missionsView(p) }))) return;
   if (apiPost('/api/missions/claim', ({ nickname, p, args, json }) => {
@@ -532,13 +571,34 @@ function roomFieldEntries(room) {
   const entries = [];
   for (const m of room.members.values()) {
     const h = horseById(m.horseId);
-    entries.push({ nickname: m.nickname, horseId: m.horseId, horseName: h ? h.name : m.horseId, npc: false, jockey: m.nickname, style: h ? h.style : '' });
+    entries.push({ nickname: m.nickname, horseId: m.horseId, horseName: h ? h.name : m.horseId, npc: false, jockey: m.nickname, style: h ? h.style : '', gate: gateOfEntry(room, m.nickname) });
   }
   if (room.fieldPlan) for (const id of room.fieldPlan) {
     const h = horseById(id);
-    if (h) entries.push({ nickname: 'NPC・' + h.name, horseId: h.id, horseName: h.name, npc: true, jockey: 'NPC', style: h.style });
+    if (h) entries.push({ nickname: 'NPC・' + h.name, horseId: h.id, horseName: h.name, npc: true, jockey: 'NPC', style: h.style, gate: gateOfEntry(room, 'NPC・' + h.name) });
   }
   return entries;
+}
+/* 枠順抽選（フェーズ47）: ゲート番号は 1 が最内（レーン0）で、レーン = ゲート-1。
+   抽選はサーバーだけが行い、出走表の各エントリに gate として配るので
+   全クライアントで必ず一致する。キーは出走表のエントリキー
+   （人間=ニックネーム、NPC=「NPC・馬名」）で、買い目のキーと同一。 */
+function shuffledGates(n) {
+  const g = Array.from({ length: n }, (_, i) => i + 1);
+  for (let i = g.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [g[i], g[j]] = [g[j], g[i]]; }
+  return g;
+}
+function gateOfEntry(room, key) {
+  return room.gateMap && room.gateMap[key] ? room.gateMap[key] : null;
+}
+/* 出走表（メンバー＋NPC補充）が確定したタイミングで枠順を抽選し直す。
+   出走表が変わるたびに refreshFieldPlan から呼ばれ、ロビーの出走表と
+   レース本番（buildField が gateMap をそのまま使う）で枠番が一致する。 */
+function drawRoomGates(room) {
+  const keys = roomFieldEntries(room).map(e => e.nickname);
+  const gates = shuffledGates(keys.length);
+  room.gateMap = {};
+  keys.forEach((k, i) => { room.gateMap[k] = gates[i]; });
 }
 function fieldPlanSig(room) {
   return [...room.members.values()].map(m => m.nickname + ':' + m.horseId).join('|');
@@ -555,6 +615,7 @@ function refreshFieldPlan(room, force = false) {
     plan.push(pool.splice(crypto.randomInt(pool.length), 1)[0].id);
   }
   room.fieldPlan = plan; room.planSig = sig; room.fieldVersion = (room.fieldVersion || 0) + 1;
+  drawRoomGates(room); // 出走表が引き直されたら枠順も抽選し直す（フェーズ47）
 }
 /* 部屋賭けの全額返金（出走表変更・モード切替・解散・退出時）。精算済みには触れない。
    あわせて各メンバーの「賭けた/賭けない」決定も未定に戻す。 */
@@ -611,6 +672,7 @@ function createRoom(hostNickname) {
     // （出走表をロビーで確定し、全員が賭ける/賭けないを決めてから発走）。
     // false は「レースだけモード」（従来どおり準備→タイミング→発走）。
     betMode: false, fieldPlan: null, planSig: '', fieldVersion: 0, betIds: {}, dissolved: false,
+    gateMap: null, // 枠順抽選の結果（フェーズ47: エントリキー -> ゲート番号）
   };
   rooms.set(code, room);
   return room;
@@ -1249,12 +1311,20 @@ function buildField(room) {
   let jk = 0;
   const nextJockey = () => jockeyPool[jk++ % jockeyPool.length];
   room.npcs = [];
+  let laneOf = null; // エントリキー -> レーン（騎手モードのみ。観戦はNPC側で完結）
   if (room.mode === 'watch' && room.watchSession) {
-    // 観戦: 出走表はセッションの18頭そのまま。全頭NPCで、調子は新聞の form を使う
-    room.watchSession.field.forEach((name, lane) => {
+    // 観戦: 出走表はセッションの18頭そのまま。全頭NPCで、調子は新聞の form を使う。
+    // スタート位置は出走抽選時に決まった枠順（session.gates）どおり（フェーズ47）。
+    // 旧セッション等で gates が無い/壊れている場合はここで抽選し直す。
+    const gates = room.watchSession.gates || {};
+    const gateVals = room.watchSession.field.map(n => gates[n]);
+    const gatesValid = gateVals.every(g => g >= 1) && new Set(gateVals).size === room.watchSession.field.length;
+    const fallback = shuffledGates(room.watchSession.field.length);
+    room.watchSession.field.forEach((name, idx) => {
       const h = horseByName(name);
       if (!h) return;
       const styleKey = NPC_STYLE_KEY[h.style] || 'senko';
+      const lane = (gatesValid ? gates[name] : fallback[idx]) - 1;
       const startLat = (lane - 8.5) * LANE_W_S;
       room.npcs.push(makeNpc(room, h, lane, nextJockey(), room.watchSession.form[name] || 1, startLat, styleKey));
     });
@@ -1264,26 +1334,38 @@ function buildField(room) {
     // 補充し、プランが無い場合（ソロ等）は従来どおり名簿からランダム抽選する。
     const usedIds = new Set([...room.members.values()].map(m => m.horseId));
     const pool = HORSES.filter(h => !usedIds.has(h.id));
-    let lane = room.members.size;
+    const npcHorses = [];
     const planIds = Array.isArray(room.fieldPlan) ? room.fieldPlan : [];
     for (const id of planIds) {
       const idx = pool.findIndex(h => h.id === id);
       if (idx < 0) continue;
-      const h = pool.splice(idx, 1)[0];
-      const styleKey = NPC_STYLE_KEY[h.style] || 'senko';
-      const startLat = (lane - 8.5) * LANE_W_S;
-      room.npcs.push(makeNpc(room, h, lane++, nextJockey(), 1 + (Math.random() - 0.5) * 0.007, startLat, styleKey));
+      npcHorses.push(pool.splice(idx, 1)[0]);
     }
-    while (room.members.size + room.npcs.length < FIELD_SIZE && pool.length) {
-      const h = pool.splice(crypto.randomInt(pool.length), 1)[0];
+    while (room.members.size + npcHorses.length < FIELD_SIZE && pool.length) {
+      npcHorses.push(pool.splice(crypto.randomInt(pool.length), 1)[0]);
+    }
+    /* 枠順（フェーズ47）: 部屋レースはロビーで抽選済みの gateMap をそのまま
+       レーンへ写す（ロビー出走表・賭け画面の馬番と本番が一致する）。
+       ソロ等 gateMap が無い/揃っていない場合は、ここで全頭分を抽選する。
+       レーン = ゲート番号 - 1（ゲート1番が最内）。 */
+    const memberList = [...room.members.values()];
+    const keys = [...memberList.map(m => m.nickname), ...npcHorses.map(h => 'NPC・' + h.name)];
+    const gm = room.gateMap || {};
+    const gmVals = keys.map(k => gm[k]);
+    const gmValid = keys.length > 0 && gmVals.every(g => g >= 1) && new Set(gmVals).size === keys.length;
+    const drawn = gmValid ? null : shuffledGates(keys.length);
+    laneOf = {};
+    keys.forEach((k, i) => { laneOf[k] = (gmValid ? gm[k] : drawn[i]) - 1; });
+    for (const h of npcHorses) {
       const styleKey = NPC_STYLE_KEY[h.style] || 'senko';
+      const lane = laneOf['NPC・' + h.name];
       const startLat = (lane - 8.5) * LANE_W_S;
-      room.npcs.push(makeNpc(room, h, lane++, nextJockey(), 1 + (Math.random() - 0.5) * 0.007, startLat, styleKey));
+      room.npcs.push(makeNpc(room, h, lane, nextJockey(), 1 + (Math.random() - 0.5) * 0.007, startLat, styleKey));
     }
   }
   let i = 0;
   for (const m of room.members.values()) {
-    m.lane = i++; m.dist = 0; m.distV = 0; m.posPrevAt = 0; m.posPrevDist = 0; m.speed = 0; m.finished = false; m.finishAt = null;
+    m.lane = laneOf ? laneOf[m.nickname] : i; i++; m.dist = 0; m.distV = 0; m.posPrevAt = 0; m.posPrevDist = 0; m.speed = 0; m.finished = false; m.finishAt = null;
     m.fouls = 0; m.finishClock = null;
     m.laps = []; m.lapNext = 200; // ラップ記録（フェーズ44）
     m.dayForm = 1 + (Math.random() - 0.5) * 0.007; // 人間にも当日の調子を抽選（クライアントが自馬分を受け取る）
@@ -1324,16 +1406,17 @@ function fieldList(room) {
   if (room.mode === 'watch') {
     // 観戦: 出走するのは18頭のNPCだけ（オーナーは走らない）
     return room.npcs.map(n => ({
-      nickname: n.nickname, horseId: n.horseId, horseName: n.horseName, npc: true, lane: n.lane,
+      nickname: n.nickname, horseId: n.horseId, horseName: n.horseName, npc: true, lane: n.lane, gate: n.lane + 1,
       style: n.style, dayForm: n.dayForm, jockey: n.jockey,
     })).sort((a, b) => a.lane - b.lane);
   }
   const humans = [...room.members.values()].map(m => ({
-    nickname: m.nickname, horseId: m.horseId, horseName: horseById(m.horseId)?.name || m.horseId, npc: false, lane: m.lane,
+    nickname: m.nickname, horseId: m.horseId, horseName: horseById(m.horseId)?.name || m.horseId, npc: false, lane: m.lane, gate: m.lane + 1,
     style: horseById(m.horseId)?.style || '先行', dayForm: m.dayForm || 1, jockey: m.nickname,
+    silks: silksDefOf(players[m.nickname]), // 勝負服カスタム（フェーズ48: 他人の画面にも本人の勝負服が見える）
   }));
   const npcs = room.npcs.map(n => ({
-    nickname: n.nickname, horseId: n.horseId, horseName: n.horseName, npc: true, lane: n.lane,
+    nickname: n.nickname, horseId: n.horseId, horseName: n.horseName, npc: true, lane: n.lane, gate: n.lane + 1,
     style: n.style, dayForm: n.dayForm, jockey: n.jockey,
   }));
   return [...humans, ...npcs].sort((a, b) => a.lane - b.lane);
@@ -1716,7 +1799,7 @@ wss.on('connection', ws => {
         normalizePlayer(players[nickname]);
         if (applyOneTimeGrants(players[nickname], nickname)) persistPlayer(nickname);
       }
-      send(ws, { type: 'welcome', profile: publicProfile(nickname), horses: HORSES, version: BUILD_VERSION });
+      send(ws, { type: 'welcome', profile: publicProfile(nickname), horses: HORSES, silksItems: CAT.SILKS_ITEMS, version: BUILD_VERSION });
       // 再接続: roomCodeがあれば元の部屋に戻す
       if (msg.roomCode && rooms.has(msg.roomCode)) {
         room = rooms.get(msg.roomCode);
@@ -2092,4 +2175,4 @@ if (require.main === module) (async () => {
 })();
 
 /* テスト/計測用エクスポート（require された時だけ有効。通常起動では使わない） */
-module.exports = { buildField, tickNpcs, makeNpc, npcMakePlan, horseQuirk, CAT, SPEED_MULT, TRACK_LEN, liveRankMap, allPositions, TRAIN_MAX_LV, TRAIN_COST, TRAIN_SPD_PER_LV, TRAIN_STAM_PER_LV, ONE_TIME_GRANTS, MAX_SPEED };
+module.exports = { buildField, tickNpcs, makeNpc, npcMakePlan, horseQuirk, CAT, SPEED_MULT, TRACK_LEN, liveRankMap, allPositions, TRAIN_MAX_LV, TRAIN_COST, TRAIN_SPD_PER_LV, TRAIN_STAM_PER_LV, ONE_TIME_GRANTS, MAX_SPEED, shuffledGates, roomFieldEntries, drawRoomGates, silksDefOf };
