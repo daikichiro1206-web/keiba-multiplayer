@@ -20,7 +20,7 @@ const CAT = require('./catalog');
    混在状態のまま公開され、1200m指定が旧カタログの距離リストに無く黙って2000mに
    化けた。/health と認証応答でこの値を返し、クライアントが不一致を検出して
    画面に警告を出すことで、混在デプロイを即座に可視化する。 */
-const BUILD_VERSION = 'phase48';
+const BUILD_VERSION = 'phase49';
 /* 距離の受理: 数値化してから判定する（文字列 "1200" 等の型違いを黙って
    2000m に化けさせない）。不正値のフォールバック時はログに残す。 */
 function validDistance(v) {
@@ -114,13 +114,19 @@ function hashPassword(password, salt) {
 }
 function publicProfile(nickname) {
   const p = players[nickname];
-  return { nickname, balance: p.balance, unlocked: p.unlocked, wins: p.wins, races: p.races, training: p.training || {}, favorites: Array.isArray(p.favorites) ? p.favorites : [], silksOwned: Array.isArray(p.silksOwned) ? p.silksOwned : [], silksEquipped: p.silksEquipped || null };
+  return { nickname, balance: p.balance, unlocked: p.unlocked, wins: p.wins, races: p.races, training: p.training || {}, favorites: Array.isArray(p.favorites) ? p.favorites : [], silksOwned: Array.isArray(p.silksOwned) ? p.silksOwned : [], silksEquipped: p.silksEquipped || null, lookOwned: Array.isArray(p.lookOwned) ? p.lookOwned : [], lookEquipped: p.lookEquipped || null };
 }
 /* 装着中の勝負服（フェーズ48）: 生成テクスチャ用のデザイン5要素。
    未装着なら null（馬ごとの従来勝負服のまま）。 */
 function silksDefOf(p) {
   if (!p || !p.silksEquipped) return null;
   return CAT.silksDefOfItem(CAT.silksItemById(p.silksEquipped));
+}
+/* 装着中の馬の見た目（フェーズ49）: 毛色・たてがみ・模様の上書き要素。
+   未装着なら null（馬ごとの元の見た目のまま）。 */
+function lookDefOf(p) {
+  if (!p || !p.lookEquipped) return null;
+  return CAT.lookDefOfItem(CAT.lookItemById(p.lookEquipped));
 }
 /* ガチャ（フェーズ39）: 馬の入手は直接購入からガチャへ変更。1回 GACHA_COST G で
    「未所持」の馬だけから抽選する（重複なし）。当たりやすさは格（旧価格帯＝
@@ -188,6 +194,8 @@ function normalizePlayer(p) {
   if (!Array.isArray(p.favorites)) p.favorites = [];               // お気に入り★（フェーズ39）
   if (!Array.isArray(p.silksOwned)) p.silksOwned = [];             // 勝負服の所持（フェーズ48）
   if (p.silksEquipped === undefined) p.silksEquipped = null;       // 勝負服の装着中ID（フェーズ48）
+  if (!Array.isArray(p.lookOwned)) p.lookOwned = [];               // 馬の見た目の所持（フェーズ49）
+  if (p.lookEquipped === undefined) p.lookEquipped = null;         // 馬の見た目の装着中ID（フェーズ49）
   if (!p.grants || typeof p.grants !== 'object') p.grants = {};         // ワンタイム付与の受取記録（フェーズ38）
   if (p.pendingGrade === undefined) p.pendingGrade = null;
   if (p.watchSession === undefined) p.watchSession = null;
@@ -304,13 +312,13 @@ const server = http.createServer((req, res) => {
         if (parsed.token && sessions.has(parsed.token)) {
           const nickname = sessions.get(parsed.token);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ token: parsed.token, profile: publicProfile(nickname), horses: HORSES, silksItems: CAT.SILKS_ITEMS }));
+          res.end(JSON.stringify({ token: parsed.token, profile: publicProfile(nickname), horses: HORSES, silksItems: CAT.SILKS_ITEMS, lookItems: CAT.LOOK_ITEMS }));
           return;
         }
         const { nickname, password } = parsed;
         const r = authPlayer(nickname, password);
         res.writeHead(r.error ? 401 : 200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(r.error ? { error: r.error } : { token: r.token, profile: r.profile, horses: HORSES, silksItems: CAT.SILKS_ITEMS }));
+        res.end(JSON.stringify(r.error ? { error: r.error } : { token: r.token, profile: r.profile, horses: HORSES, silksItems: CAT.SILKS_ITEMS, lookItems: CAT.LOOK_ITEMS }));
       } catch { res.writeHead(400); res.end('{}'); }
     });
     return;
@@ -468,6 +476,32 @@ const server = http.createServer((req, res) => {
     }
     persistPlayer(nickname);
     json(200, { silksEquipped: p.silksEquipped, profile: publicProfile(nickname) });
+  })) return;
+  // 馬の見た目カスタム（フェーズ49）: ショップで毛色・模様を購入する。
+  // 勝負服と同じく、購入・所持・装着はすべてサーバー側で確定する。
+  if (apiPost('/api/look/buy', ({ nickname, p, args, json }) => {
+    const item = CAT.lookItemById(args.id);
+    if (!item) { json(400, { error: 'その見た目は存在しません' }); return; }
+    if (!Array.isArray(p.lookOwned)) p.lookOwned = [];
+    if (p.lookOwned.includes(item.id)) { json(400, { error: 'すでに持っています' }); return; }
+    if (p.balance < item.price) { json(400, { error: '所持金が足りません' }); return; }
+    p.balance -= item.price;
+    p.lookOwned.push(item.id);
+    persistPlayer(nickname);
+    json(200, { id: item.id, price: item.price, balance: p.balance, lookOwned: p.lookOwned, profile: publicProfile(nickname) });
+  })) return;
+  // 馬の見た目の着せ替え（フェーズ49）: id=null で元の見た目に戻す
+  if (apiPost('/api/look/equip', ({ nickname, p, args, json }) => {
+    if (args.id != null) {
+      const item = CAT.lookItemById(args.id);
+      if (!item) { json(400, { error: 'その見た目は存在しません' }); return; }
+      if (!Array.isArray(p.lookOwned) || !p.lookOwned.includes(item.id)) { json(400, { error: 'まだ買っていない見た目です' }); return; }
+      p.lookEquipped = item.id;
+    } else {
+      p.lookEquipped = null;
+    }
+    persistPlayer(nickname);
+    json(200, { lookEquipped: p.lookEquipped, profile: publicProfile(nickname) });
   })) return;
   if (apiPost('/api/missions', ({ p, json }) => json(200, { missions: missionsView(p) }))) return;
   if (apiPost('/api/missions/claim', ({ nickname, p, args, json }) => {
@@ -1414,6 +1448,7 @@ function fieldList(room) {
     nickname: m.nickname, horseId: m.horseId, horseName: horseById(m.horseId)?.name || m.horseId, npc: false, lane: m.lane, gate: m.lane + 1,
     style: horseById(m.horseId)?.style || '先行', dayForm: m.dayForm || 1, jockey: m.nickname,
     silks: silksDefOf(players[m.nickname]), // 勝負服カスタム（フェーズ48: 他人の画面にも本人の勝負服が見える）
+    look: lookDefOf(players[m.nickname]), // 馬の見た目カスタム（フェーズ49: 他人の画面にも本人の馬の毛色・模様が見える）
   }));
   const npcs = room.npcs.map(n => ({
     nickname: n.nickname, horseId: n.horseId, horseName: n.horseName, npc: true, lane: n.lane, gate: n.lane + 1,
@@ -1799,7 +1834,7 @@ wss.on('connection', ws => {
         normalizePlayer(players[nickname]);
         if (applyOneTimeGrants(players[nickname], nickname)) persistPlayer(nickname);
       }
-      send(ws, { type: 'welcome', profile: publicProfile(nickname), horses: HORSES, silksItems: CAT.SILKS_ITEMS, version: BUILD_VERSION });
+      send(ws, { type: 'welcome', profile: publicProfile(nickname), horses: HORSES, silksItems: CAT.SILKS_ITEMS, lookItems: CAT.LOOK_ITEMS, version: BUILD_VERSION });
       // 再接続: roomCodeがあれば元の部屋に戻す
       if (msg.roomCode && rooms.has(msg.roomCode)) {
         room = rooms.get(msg.roomCode);
@@ -2175,4 +2210,4 @@ if (require.main === module) (async () => {
 })();
 
 /* テスト/計測用エクスポート（require された時だけ有効。通常起動では使わない） */
-module.exports = { buildField, tickNpcs, makeNpc, npcMakePlan, horseQuirk, CAT, SPEED_MULT, TRACK_LEN, liveRankMap, allPositions, TRAIN_MAX_LV, TRAIN_COST, TRAIN_SPD_PER_LV, TRAIN_STAM_PER_LV, ONE_TIME_GRANTS, MAX_SPEED, shuffledGates, roomFieldEntries, drawRoomGates, silksDefOf };
+module.exports = { buildField, tickNpcs, makeNpc, npcMakePlan, horseQuirk, CAT, SPEED_MULT, TRACK_LEN, liveRankMap, allPositions, TRAIN_MAX_LV, TRAIN_COST, TRAIN_SPD_PER_LV, TRAIN_STAM_PER_LV, ONE_TIME_GRANTS, MAX_SPEED, shuffledGates, roomFieldEntries, drawRoomGates, silksDefOf, lookDefOf };
