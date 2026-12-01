@@ -20,7 +20,7 @@ const CAT = require('./catalog');
    混在状態のまま公開され、1200m指定が旧カタログの距離リストに無く黙って2000mに
    化けた。/health と認証応答でこの値を返し、クライアントが不一致を検出して
    画面に警告を出すことで、混在デプロイを即座に可視化する。 */
-const BUILD_VERSION = 'phase43';
+const BUILD_VERSION = 'phase44';
 /* 距離の受理: 数値化してから判定する（文字列 "1200" 等の型違いを黙って
    2000m に化けさせない）。不正値のフォールバック時はログに残す。 */
 function validDistance(v) {
@@ -758,6 +758,22 @@ function npcTrait(num, salt) {
   const x = Math.sin(num * 127.1 + salt * 311.7) * 43758.5453;
   return x - Math.floor(x); // 0..1
 }
+/* 馬の個性（フェーズ44: クセ）: カタログに無い「性格」系の特性を num から
+   決定的に導出する（npcTrait と同じ流儀で、同じ馬はいつも同じクセになる）。
+   クライアント（public/index.html の horseQuirkOf）にも同じ式を複製してあり、
+   プレイヤーの馬にも同じクセが効く。値は全て 0..1:
+     gateSkill ゲートの上手さ（高いほど出遅れにくい）
+     gateNerve ゲートでの落ち着き（低いほどイレ込んで出遅れることがある）
+     shy       馬群の苦手さ（高いほど密集で萎縮する）
+     brave     競り合いの強さ（高いほど終盤の並走で伸びる） */
+function horseQuirk(num) {
+  return {
+    gateSkill: npcTrait(num, 61),
+    gateNerve: npcTrait(num, 67),
+    shy: npcTrait(num, 71),
+    brave: npcTrait(num, 73),
+  };
+}
 /* コーナー係数の個体版: コーナリング能力が高い馬ほど、内での利得が大きく
    外での距離損が小さい（係数を cornerMul で累乗する） */
 function npcCornerFactorFor(room, n) {
@@ -766,14 +782,20 @@ function npcCornerFactorFor(room, n) {
 }
 /* ゲートの出遅れ抽選（1人用 startRace の NPC 分布が基準。
    気性 temper で個別化: 荒い馬ほど大出遅れが増え、穏やかな馬は安定する） */
-function rollGateT(temper) {
+function rollGateT(temper, quirk) {
   const t = temper == null ? 0.5 : temper;
-  const pBad = 0.05 + t * 0.16;   // 大出遅れ 5%〜21%
-  const pMid = 0.26 - t * 0.10;   // 小出遅れ 16%〜26%
+  const gs = quirk ? quirk.gateSkill : 0.5;  // ゲート上手な馬は出遅れ確率が下がる
+  const gn = quirk ? quirk.gateNerve : 0.5;  // 落ち着きのある馬も同様
+  const pBad = clampN((0.05 + t * 0.16) * (1.3 - 0.75 * gs) * (1.25 - 0.5 * gn), 0.01, 0.45); // 大出遅れ
+  const pMid = clampN((0.26 - t * 0.10) * (1.15 - 0.35 * gs), 0.05, 0.40);                    // 小出遅れ
   const r = Math.random();
-  if (r < pBad) return 1.2 + Math.random() * 0.4;
-  if (r < pBad + pMid) return 0.5 + Math.random() * 0.4;
-  return Math.random() * 0.4;
+  let g;
+  if (r < pBad) g = 1.2 + Math.random() * 0.4;
+  else if (r < pBad + pMid) g = 0.5 + Math.random() * 0.4;
+  else g = Math.random() * 0.4;
+  // 落ち着きのない馬はたまにゲートでイレ込んで余計に出遅れる（フェーズ44）
+  if (gn < 0.35 && Math.random() < (0.35 - gn) * 0.9) g += 0.25 + Math.random() * 0.3;
+  return g;
 }
 function npcRankOf(view, self) { let r = 1; for (const o of view) if (o !== self && o.dist > self.dist) r++; return r; }
 function npcRaceShapeMod(room, n) {
@@ -1058,10 +1080,48 @@ function stepNpc(room, view, n, dt, now) {
       n.blocked = true;
     }
   }
+  /* 個性（フェーズ44）: 馬群が苦手な馬は密集で少し萎縮し、競り合いに強い馬は
+     終盤の並走で少し伸びる。効果は最大でも ±1% 程度に抑え、プレイヤーの馬にも
+     クライアント側で同じ式・同じ大きさが掛かる（stepPhysics 参照）。
+     進路が塞がれた状態が続いたら「前が塞がった」イベントとして一度だけ知らせる
+     （物理的な不利は前詰まりキャップで既に発生している。追加ペナルティはなし） */
+  const q = n.quirk;
+  if (q) {
+    if (q.shy > 0.6 && n.dist > 60) {
+      let crowd = 0;
+      for (const o of view) { if (o !== n && !o.finished && Math.abs(o.dist - n.dist) < 4 && Math.abs(o.lat - n.lat) < 1.6) crowd++; }
+      if (crowd >= 2) target *= 1 - 0.010 * (q.shy - 0.6) / 0.4;
+    }
+    if (q.brave > 0.6 && n.dist > L * 0.5) {
+      for (const o of view) {
+        if (o === n || o.finished) continue;
+        if (Math.abs(o.dist - n.dist) < 1.2 && Math.abs(o.lat - n.lat) < 1.8) { target *= 1 + 0.008 * (q.brave - 0.6) / 0.4; break; }
+      }
+    }
+  }
+  if (room.raceClock < (n.stumbleUntil || 0)) target *= 0.94; // 接触でバランスを崩した直後（フェーズ44: 0.8秒だけ小さく失速）
+  if (n.stumbleAcc > 0) n.stumbleAcc = Math.max(0, n.stumbleAcc - dt * 0.5); // 接触の蓄積は時間で薄れる（散発的な軽接触では発動しない）
+  if (n.blocked) {
+    n.blockedT = (n.blockedT || 0) + dt;
+    if (n.blockedT > 2.5 && !n.boxedSent) {
+      n.boxedSent = true;
+      room.incidentCount = (room.incidentCount || 0) + 1;
+      broadcast(room, { type: 'incident', kind: 'boxed', nickname: n.nickname });
+    }
+  } else n.blockedT = 0;
   if (n.gateT > 0) { n.gateT -= dt; target = Math.min(target, 4.2 * SPEED_MULT); } // ゲート出遅れ中は加速できない（1人用と同一。キャップは倍率連動で相対ペナルティ不変）
   const rate = target > n.speed ? 0.85 * (n.accelMul || 1) : 2.1; // 加速力の個体差（仕様§7）。減速は全馬共通
   n.speed += (target - n.speed) * (1 - Math.exp(-rate * dt));
   n.dist += n.speed * dt * npcCornerFactorFor(room, n);
+  /* ラップ記録（フェーズ44）: 200mごとの累積通過時刻を、ゴール時刻と同じ
+     「跨いだ距離÷速度」の巻き戻しで近似記録する（誤差は表示精度0.1秒以下）。
+     結果画面のラップ一覧とペース判定に使う */
+  while ((n.lapNext || 0) >= 200 && n.lapNext <= n.dist && n.lapNext < L) {
+    const over = n.dist - n.lapNext;
+    const ct = Math.max(0, room.raceClock - over / Math.max(n.speed, 0.1));
+    (n.laps || (n.laps = [])).push(Math.round(ct * 100) / 100);
+    n.lapNext += 200;
+  }
   if (n.dist >= L && !n.finished) {
     n.finished = true;
     // ゴール時刻はティック内を補間して精密化（写真判定の0.17秒窓に効く）
@@ -1117,6 +1177,60 @@ function separateRunners(room, view, dt) {
         if (!rear.human) rear.speed = Math.max(0, rear.speed - depth * 2.4 * SPEED_MULT * dt);
         if (!front.human && !rear.human) front.speed += depth * 1.2 * SPEED_MULT * dt;
       }
+      /* つまずきの主トリガー（フェーズ44）: 深い重なり（|dd|<0.75 かつ |ld|<0.6、
+         真横の接触も含む）の最中にサブステップ確率 0.15 で、後ろの馬（真横なら
+         遅い方）がバランスを崩す。追走キャップと分離が持続接触を防ぐエンジン
+         では蓄積型の発動条件がほぼ満たされず（実測 0.05 件/レース）、また
+         |dd|>0.25 の前後型ピークも完走前に限ると 1 レース 0〜1 回しか無い
+         （確率1.0でも 0〜1 件だった）ため、真横の接触を含むこの形を主とした。
+         実測頻度は検証スクリプト tmp/verify44-server.js の出力が正。 */
+      if (Math.abs(dd) < 0.75) {
+        const victim = Math.abs(dd) > 0.25 ? (dd > 0 ? a : b) : (a.speed <= b.speed ? a : b);
+        if (!victim.human && room.raceClock - (victim.lastStumbleAt || -99) > 25 && Math.random() < 0.15) {
+          victim.lastStumbleAt = room.raceClock;
+          victim.stumbleUntil = room.raceClock + 0.8;
+          room.stumbleCount = (room.stumbleCount || 0) + 1;
+          broadcast(room, { type: 'incident', kind: 'stumble', nickname: victim.nickname });
+        }
+      }
+    }
+    /* つまずき第2段（フェーズ44）: 肩が触れる距離（|dd|<1.5 かつ |ld|<0.85、
+       完走前で1レース約100サブステップ発生）でも、低確率（0.010/サブステップ）
+       で後ろの馬がバランスを崩す。第1段（深い接触 0.15）と合わせて
+       実測 1レース平均 1.3 件前後・1頭あたり約14レースに1回に収まる。
+       人間が相手でも NPC 側だけに起こり、人間側はクライアントの
+       checkInterference が同じ考え方で判定する */
+    if (Math.abs(dd) < 1.5 && Math.abs(ld) < 0.85) {
+      const victim2 = Math.abs(dd) > 0.25 ? (dd > 0 ? a : b) : (a.speed <= b.speed ? a : b);
+      if (!victim2.human && room.raceClock - (victim2.lastStumbleAt || -99) > 25 && Math.random() < 0.010) {
+        victim2.lastStumbleAt = room.raceClock;
+        victim2.stumbleUntil = room.raceClock + 0.8;
+        room.stumbleCount = (room.stumbleCount || 0) + 1;
+        broadcast(room, { type: 'incident', kind: 'stumble', nickname: victim2.nickname });
+      }
+    }
+    /* 小さな不利イベント（フェーズ44）: 中程度以上の接触（fade>0.30）が続いた
+       後ろの馬は、たまにバランスを崩して 0.8 秒だけ小さく失速する
+       （stepNpc の stumbleUntil）。深い重なりはフェーズ39の分離で一瞬しか
+       続かないため、発動条件は通常接触域の持続で取る。蓄積は stepNpc 側で
+       徐々に減衰するので、散発的な軽い接触では発動しない。発動は
+       「蓄積>0.30＋前回から25秒以上＋確率0.3」
+       で、実測で1レースあたり1件前後に収まるよう調整した（接触自体は
+       分離物理で1秒未満に解消されるため、蓄積レートは fade×2.2 と速め）。
+       人間が相手でも NPC 側だけに起こり、
+       人間側はクライアントの checkInterference が同じ考え方で判定する */
+    if (fade > 0.30 && Math.abs(dd) > 0.25) {
+      const rearS = dd > 0 ? a : b;
+      if (!rearS.human) {
+        rearS.stumbleAcc = (rearS.stumbleAcc || 0) + dt * fade * 2.2;
+        if (rearS.stumbleAcc > 0.30 && room.raceClock - (rearS.lastStumbleAt || -99) > 25 && Math.random() < 0.3) {
+          rearS.stumbleAcc = 0;
+          rearS.lastStumbleAt = room.raceClock;
+          rearS.stumbleUntil = room.raceClock + 0.8;
+          room.stumbleCount = (room.stumbleCount || 0) + 1;
+          broadcast(room, { type: 'incident', kind: 'stumble', nickname: rearS.nickname });
+        }
+      }
     }
     if (!a.human && !b.human && Math.abs(ld) < 0.55 && room.raceClock > 3.5 && !deepFB) {
       const avg = (a.speed + b.speed) / 2, blend = Math.min(1, dt * 2.5) * 0.5;
@@ -1127,6 +1241,7 @@ function separateRunners(room, view, dt) {
 
 function buildField(room) {
   const L = room.raceDist || 2000;
+  room.stumbleCount = 0; room.incidentCount = 0; // 小さな不利イベントの計数（フェーズ44: 頻度計測用）
   room.going = CAT.rollGoing(); // 馬場は開催ごとに抽選（1人用 pickGoing と同じ比率）
   // AI騎手の割り当て（1人用 assignJockeys と同一: 架空名18名をシャッフルして重複なし）
   const jockeyPool = [...CAT.AI_JOCKEYS];
@@ -1170,6 +1285,7 @@ function buildField(room) {
   for (const m of room.members.values()) {
     m.lane = i++; m.dist = 0; m.distV = 0; m.posPrevAt = 0; m.posPrevDist = 0; m.speed = 0; m.finished = false; m.finishAt = null;
     m.fouls = 0; m.finishClock = null;
+    m.laps = []; m.lapNext = 200; // ラップ記録（フェーズ44）
     m.dayForm = 1 + (Math.random() - 0.5) * 0.007; // 人間にも当日の調子を抽選（クライアントが自馬分を受け取る）
     m.jockey = m.nickname;
   }
@@ -1190,7 +1306,11 @@ function makeNpc(room, h, lane, jockey, dayForm, startLat, styleKey) {
     endureMul: 0.92 + npcTrait(h.num, 23) * 0.16, // 持久力: スタミナ消費 ×0.92〜1.08
     cornerMul: 0.90 + npcTrait(h.num, 37) * 0.20, // コーナリング: コーナー係数の効き ×0.90〜1.10
     burstMul: 0.97 + npcTrait(h.num, 41) * 0.06,  // 瞬発力: 末脚倍率 ×0.97〜1.03
-    gateT: rollGateT(temper),
+    quirk: horseQuirk(h.num),                     // 個性（フェーズ44: ゲートの上手さ・落ち着き・馬群の苦手さ・競り合い）
+    gateT: rollGateT(temper, horseQuirk(h.num)),
+    // ラップ記録（フェーズ44: 200mごとの累積通過時刻）と小さな不利イベントの状態
+    laps: [], lapNext: 200,
+    stumbleUntil: 0, stumbleAcc: 0, lastStumbleAt: -99, blockedT: 0, boxedSent: false,
     lat: startLat, targetLat: startLat, latVel: 0,
     stamina: 100, pace: 'nari',
     aiTimer: 0.5 + ((h.num * 53) % 50) / 100, aiLatTimer: 0.4 + ((h.num * 29) % 30) / 100,
@@ -1443,6 +1563,7 @@ function finishRace(room) {
       npc: !!r.npc, dist: Math.round(r.dist),
       time: t !== Infinity ? Math.round(t * 100) / 100 : null,
       fouls: r.fouls || 0, // フェーズ39: NPCの反則回数もそのまま配信する
+      laps: Array.isArray(r.laps) ? r.laps : [], // フェーズ44: 200mごとの累積通過時刻（結果画面のラップ表示用）
     };
   });
   let betResult = null;
@@ -1890,6 +2011,22 @@ wss.on('connection', ws => {
         // 反則回数はクライアントの自己申告（自分の順位を下げる方向にしか効かないため受理する）
         const fouls = Number(msg.fouls);
         if (Number.isFinite(fouls)) member.fouls = Math.max(member.fouls || 0, Math.min(99, Math.floor(fouls)));
+        /* ラップ記録（フェーズ44）: 人間も NPC と同じ 200m ごとの累積通過時刻を
+           記録する。通過時刻はゴール補間（フェーズ42）と同じ前後2点の線形補間で
+           求めるため、送信間隔の粗さは時刻に出ない */
+        if (Number.isFinite(member.distV)) {
+          if (!Array.isArray(member.laps)) { member.laps = []; member.lapNext = 200; }
+          const distVNow = member.distV;
+          while (member.lapNext < raceLen && distVNow >= member.lapNext) {
+            let ct = (now - room.raceStartAt) / 1000;
+            if (prevAt < now && distVNow > prevDistV && prevDistV < member.lapNext) {
+              const fr = (member.lapNext - prevDistV) / (distVNow - prevDistV);
+              if (fr >= 0 && fr <= 1) ct = (prevAt + fr * (now - prevAt) - room.raceStartAt) / 1000;
+            }
+            member.laps.push(Math.round(Math.max(0, ct) * 100) / 100);
+            member.lapNext += 200;
+          }
+        }
         if (member.dist >= raceLen) {
           member.dist = raceLen;
           member.finished = true;
@@ -1955,4 +2092,4 @@ if (require.main === module) (async () => {
 })();
 
 /* テスト/計測用エクスポート（require された時だけ有効。通常起動では使わない） */
-module.exports = { buildField, tickNpcs, makeNpc, npcMakePlan, CAT, SPEED_MULT, TRACK_LEN, liveRankMap, allPositions, TRAIN_MAX_LV, TRAIN_COST, TRAIN_SPD_PER_LV, TRAIN_STAM_PER_LV, ONE_TIME_GRANTS, MAX_SPEED };
+module.exports = { buildField, tickNpcs, makeNpc, npcMakePlan, horseQuirk, CAT, SPEED_MULT, TRACK_LEN, liveRankMap, allPositions, TRAIN_MAX_LV, TRAIN_COST, TRAIN_SPD_PER_LV, TRAIN_STAM_PER_LV, ONE_TIME_GRANTS, MAX_SPEED };
