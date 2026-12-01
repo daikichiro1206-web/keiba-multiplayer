@@ -145,7 +145,18 @@
   #raceWrap #raceBar .dot { position:absolute; top:50%; width:11px; height:11px; border-radius:50%; transform:translate(-50%,-50%); border:2px solid #fff; }
   #raceWrap #raceBar .dot.me { width:15px; height:15px; border-color:var(--accent); z-index:2; }
   #raceWrap #raceBar .finish { position:absolute; right:2px; top:-4px; font-size:11px; }
-  #raceWrap #countdown { position:absolute; inset:0; z-index:8; display:flex; align-items:center; justify-content:center; pointer-events:none; font-size:min(34vw,170px); font-weight:900; color:#fff; text-shadow:0 6px 0 rgba(0,0,0,.4),0 0 44px rgba(255,194,28,.9); padding-top:12vh; box-sizing:border-box; }
+  #raceWrap #countdown { position:absolute; inset:0; z-index:8; display:flex; flex-direction:column; align-items:center; justify-content:center; pointer-events:none; font-size:min(34vw,170px); font-weight:900; color:#fff; text-shadow:0 6px 0 rgba(0,0,0,.4),0 0 44px rgba(255,194,28,.9); padding-top:12vh; box-sizing:border-box; }
+  #raceWrap #countdown .cd-gate { font-size:min(6.4vw,30px); letter-spacing:.05em; background:rgba(13,22,40,.85); border:2px solid rgba(255,213,79,.8); border-radius:999px; padding:6px 20px; margin-top:2vh; text-shadow:none; box-shadow:0 8px 24px rgba(0,0,0,.4); }
+  #gateNumLine { font-size:17px; font-weight:900; color:#ffd54f; letter-spacing:.05em; margin-bottom:6px; }
+  /* 勝負服カスタム（フェーズ48） */
+  .silkRow { display:flex; align-items:center; gap:10px; width:100%; box-sizing:border-box; text-align:left; padding:7px 9px; margin-top:6px; border-radius:12px; border:1.5px solid rgba(120,130,150,.45); background:rgba(127,140,160,.08); color:inherit; }
+  .silkRow canvas { border-radius:8px; border:1px solid rgba(0,0,0,.3); flex:none; background:#888; }
+  .silkRow .s-main { flex:1; min-width:0; }
+  .silkRow .s-name { font-weight:800; font-size:14px; }
+  .silkRow .s-sub { font-size:12px; opacity:.75; }
+  .silkRow .s-btns { display:flex; gap:6px; flex:none; }
+  .silkRow .s-btns button { padding:7px 10px; font-size:12.5px; }
+  .silkRow.equipped { border-color:#f2c230; box-shadow:0 0 0 2px rgba(242,194,48,.35); }
   #raceWrap #countdown .cd-num { display:inline-block; animation:cdPop .45s ease-out; }
   #raceWrap #countdown .cd-go { color:var(--accent); font-size:min(27vw,132px); letter-spacing:.03em; }
   @keyframes cdPop { 0% { transform:scale(1.7); opacity:0; } 40% { opacity:1; } 100% { transform:scale(1); opacity:1; } }
@@ -508,6 +519,12 @@
     <button id="pkGacha" style="width:100%;margin-top:8px"></button>
     <div id="gachaResult" style="font-size:15px;font-weight:800;margin-top:8px"></div>
   </div>
+  <div class="card" id="silksCard">
+    <div style="font-weight:800">👕 勝負服カスタム</div>
+    <div style="font-size:12.5px;opacity:.85;margin-top:2px">自分の騎手の勝負服を買って着せ替えできます。「試着」で上のプレビュー（選んだ馬）に着せて確認できます。レースでは他のプレイヤーにもあなたの勝負服が見えます。</div>
+    <div id="silksList"></div>
+    <div id="silksMsg" style="font-size:13px;font-weight:700;margin-top:6px"></div>
+  </div>
   <div class="secTitle">🔍 絞り込み</div>
   <div class="filterAxis" id="pkAxis"></div>
   <div class="filterVals" id="pkVals"></div>
@@ -550,6 +567,7 @@
   <div id="foulBanner"></div>
   <div id="photoUI"><div class="photo-box"><span id="photoTitle">📸 写真判定中…</span><canvas id="photoCanvas" width="520" height="150"></canvas></div></div>
   <div id="gateUI" class="hidden">
+    <div id="gateNumLine"></div>
     <div class="g-title">⏱ ゲートのタイミング！針が真ん中（金色）で押して！</div>
     <div id="gateTrack"><div id="gateNeedle"></div></div>
     <div id="gateResult"></div>
@@ -700,7 +718,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase46';
+const CLIENT_BUILD = 'phase48';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -713,6 +731,7 @@ fetch('/health').then(r => r.json()).then(j => checkServerVersion(j.version)).ca
 
 let token = localStorage.getItem('km_token') || '';
 let profile = null, horses = [], ws = null, myName = '';
+let silksItems = []; // 勝負服カスタムの目録（フェーズ48: サーバーから配布）
 let roomState = null;
 
 // レース状態
@@ -1057,7 +1076,7 @@ $('btnLogin').onclick = async () => {
   const r = await fetch('/api/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nickname, password }) });
   const j = await r.json();
   if (!r.ok) { $('loginErr').textContent = j.error || '失敗しました'; return; }
-  token = j.token; profile = j.profile; horses = j.horses; myName = nickname;
+  token = j.token; profile = j.profile; horses = j.horses; silksItems = j.silksItems || []; myName = nickname;
   localStorage.setItem('km_token', token);
   connectWs();
   showHome();
@@ -1120,7 +1139,7 @@ function connectWs() {
   ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token, roomCode: localStorage.getItem('km_room') || undefined }));
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
-    if (m.type === 'welcome') { profile = m.profile; horses = m.horses; refreshWallet(); checkServerVersion(m.version); }
+    if (m.type === 'welcome') { profile = m.profile; horses = m.horses; silksItems = m.silksItems || []; refreshWallet(); checkServerVersion(m.version); }
     else if (m.type === 'error') { $('homeErr').textContent = m.message; $('lobbyErr').textContent = m.message; const rbe = $('rbErr'); if (rbe) rbe.textContent = m.message; }
     else if (m.type === 'roomBetOk') { if (profile) profile.balance = m.balance; refreshWallet(); }
     else if (m.type === 'roomBetCanceled') { if (profile) profile.balance = m.balance; refreshWallet(); }
@@ -1283,6 +1302,7 @@ function renderPicker() {
       tb.disabled = profile.balance < cost;
     }
   }
+  renderSilksPanel(); // 勝負服カスタム（フェーズ48）
   // フィルター
   $('pkAxis').innerHTML = FILTER_AXES.map(([k, nm]) =>
     `<button data-axis="${k}" class="${filterAxis === k ? 'sel' : ''}">${nm}</button>`).join('');
@@ -1357,6 +1377,97 @@ $('pkTrain').onclick = async () => {
   renderPicker();
 };
 
+/* ---------- 勝負服カスタム（フェーズ48） ----------
+   ショップで買ったデザインを自分の騎手だけに着せる。色・柄は既存の
+   生成テクスチャ（silksTextureFor）の5要素（jock/helm/pat/acc/slv）で
+   表現し、購入・所持・装着はサーバー保存。レースでは出走表に同梱され、
+   他のプレイヤーの画面でもその人の勝負服が見える。 */
+let pvTrySilks; // プレビューの試着状態: undefined=装着中を表示 / null=従来（馬ごと） / def=試着中
+function silksDefOfItemClient(it) { return it ? { jock: it.jock, helm: it.helm, pat: it.pat, acc: it.acc, slv: it.slv } : null; }
+function equippedSilksDef() {
+  if (!profile || !profile.silksEquipped) return null;
+  return silksDefOfItemClient(silksItems.find(s => s.id === profile.silksEquipped));
+}
+function pvSilksDef() { return pvTrySilks !== undefined ? pvTrySilks : equippedSilksDef(); }
+const hexCss = n => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0');
+/* ショップの見本スウォッチ（2Dの簡易描画: 胴の模様＋下帯=袖色＋右上の丸=帽子色） */
+function drawSilksSwatch(cv, it) {
+  const g = cv.getContext('2d'); if (!g) return;
+  const W = cv.width, H = cv.height;
+  g.fillStyle = hexCss(it.jock); g.fillRect(0, 0, W, H);
+  g.fillStyle = hexCss(it.acc);
+  switch (it.pat) {
+    case 'stripes-v': for (let x = 7; x < W; x += 14) g.fillRect(x, 0, 6, H); break;
+    case 'stripes-h': for (let y = 5; y < H; y += 11) g.fillRect(0, y, W, 5); break;
+    case 'checks': for (let y = 0; y < H; y += 11) for (let x = 0; x < W; x += 11) if (((x / 11 | 0) + (y / 11 | 0)) % 2 === 0) g.fillRect(x, y, 11, 11); break;
+    case 'diamond': for (let y = -6; y < H + 6; y += 12) for (let x = -6; x < W + 6; x += 12) { g.beginPath(); g.moveTo(x, y + 5); g.lineTo(x + 5, y); g.lineTo(x + 10, y + 5); g.lineTo(x + 5, y + 10); g.closePath(); g.fill(); } break;
+    case 'sash': g.beginPath(); g.moveTo(0, H * 0.72); g.lineTo(W, 0); g.lineTo(W, H * 0.38); g.lineTo(0, H); g.closePath(); g.fill(); break;
+    case 'halves': g.fillRect(W / 2, 0, W / 2, H); break;
+    case 'dots': for (let y = 6; y < H; y += 12) for (let x = 6; x < W; x += 12) { g.beginPath(); g.arc(x, y, 3.2, 0, Math.PI * 2); g.fill(); } break;
+    default: break;
+  }
+  g.fillStyle = hexCss(it.slv); g.fillRect(0, H - 8, W, 8);
+  g.fillStyle = hexCss(it.helm); g.beginPath(); g.arc(W - 10, 10, 7, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.65)'; g.lineWidth = 1.5; g.stroke();
+}
+function renderSilksPanel() {
+  const list = $('silksList'); if (!list || !profile) return;
+  const owned = profile.silksOwned || [];
+  const equipped = profile.silksEquipped || null;
+  const bal = profile.balance || 0;
+  const rowDefault = `<div class="silkRow ${equipped ? '' : 'equipped'}">
+      <canvas width="54" height="40" data-swatch-default="1"></canvas>
+      <span class="s-main"><span class="s-name">従来の勝負服（馬ごと）</span><br><span class="s-sub">馬に合わせた勝負服に戻します</span></span>
+      <span class="s-btns"><button data-silk-try="default">試着</button>${equipped ? '<button data-silk-equip="default">着用する</button>' : '<span class="s-sub">👕 着用中</span>'}</span>
+    </div>`;
+  list.innerHTML = rowDefault + silksItems.map(it => {
+    const has = owned.includes(it.id);
+    const isEq = equipped === it.id;
+    const btns = `<button data-silk-try="${it.id}">試着</button>` + (has
+      ? (isEq ? '<span class="s-sub">👕 着用中</span>' : `<button data-silk-equip="${it.id}">着用する</button>`)
+      : `<button data-silk-buy="${it.id}" ${bal < it.price ? 'disabled' : ''}>買う ${fmtG(it.price)}G</button>`);
+    return `<div class="silkRow ${isEq ? 'equipped' : ''}">
+      <canvas width="54" height="40" data-swatch="${it.id}"></canvas>
+      <span class="s-main"><span class="s-name">${it.name}</span><br><span class="s-sub">${has ? '✓ 購入済み' : fmtG(it.price) + 'G'}</span></span>
+      <span class="s-btns">${btns}</span>
+    </div>`;
+  }).join('');
+  list.querySelectorAll('canvas[data-swatch]').forEach(cv => {
+    const it = silksItems.find(s => s.id === cv.dataset.swatch);
+    if (it) drawSilksSwatch(cv, it);
+  });
+  const dcv = list.querySelector('canvas[data-swatch-default]');
+  if (dcv) { const hd = horses.find(h => h.id === selectedHorseId); if (hd) drawSilksSwatch(dcv, silksOf(hd.id)); }
+  list.querySelectorAll('[data-silk-try]').forEach(b => b.onclick = () => {
+    const id = b.dataset.silkTry;
+    pvTrySilks = id === 'default' ? null : silksDefOfItemClient(silksItems.find(s => s.id === id));
+    const nm = id === 'default' ? '従来の勝負服' : ((silksItems.find(s => s.id === id) || {}).name || '');
+    $('silksMsg').textContent = `👀 「${nm}」を試着中（プレビューで確認してね）`;
+    updatePreviewHorse();
+    sfx('click');
+  });
+  list.querySelectorAll('[data-silk-buy]').forEach(b => b.onclick = () => buySilks(b.dataset.silkBuy));
+  list.querySelectorAll('[data-silk-equip]').forEach(b => b.onclick = () => equipSilks(b.dataset.silkEquip === 'default' ? null : b.dataset.silkEquip));
+}
+async function buySilks(id) {
+  const it = silksItems.find(s => s.id === id); if (!it) return;
+  try {
+    const j = await apiPost('/api/silks/buy', { id });
+    profile = j.profile; refreshWallet();
+    $('silksMsg').textContent = `🎉 「${it.name}」を買いました！そのまま着用します`;
+    await equipSilks(id, true);
+  } catch (e) { $('silksMsg').textContent = '⚠️ ' + e.message; }
+}
+async function equipSilks(id, silent) {
+  try {
+    const j = await apiPost('/api/silks/equip', { id });
+    profile = j.profile; refreshWallet();
+    pvTrySilks = undefined;
+    if (!silent) $('silksMsg').textContent = id ? '👕 勝負服を着替えました' : '👕 従来の勝負服に戻しました';
+    renderSilksPanel(); updatePreviewHorse();
+  } catch (e) { $('silksMsg').textContent = '⚠️ ' + e.message; }
+}
+
 /* ---------- プレビュー（小さな3Dビューア、選択馬が騎手つきで回転） ---------- */
 let pvRenderer = null, pvScene = null, pvCamera = null, pvGroup = null, pvMesh = null, pvLast = 0;
 let pvGroundTex = null, pvPhase = 0; // フェーズ30: 地面スクロールと歩様位相
@@ -1394,7 +1505,7 @@ function updatePreviewHorse() {
     if (!horseTemplate || !pvGroup) return;
     if (pvMesh) { pvGroup.remove(pvMesh); }
     const def = horses.find(h => h.id === selectedHorseId);
-    pvMesh = makeModelHorse(selectedHorseId, (def && def.num) || 1);
+    pvMesh = makeModelHorse(selectedHorseId, (def && def.num) || 1, pvSilksDef());
     pvGroup.add(pvMesh);
     setHorseAnim(pvMesh, 'Gallop', 0.25); // フェーズ30: 立ち姿ではなくギャロップで表示
   });
@@ -1559,14 +1670,17 @@ function renderRoomBet(room, me) {
   /* 買い目はエントリキー（field の nickname）で保持する: 部屋レースでは
      同じ馬に複数人が乗れるため、馬名では出走馬を特定できない（サーバーも同じ方式） */
   const keyName = k => { const f = room.field.find(x => x.nickname === k); return f ? f.horseName : k; };
-  $('rbList').innerHTML = defs.map((h, i) => {
+  // 枠順（フェーズ47）: 一覧は馬番（ゲート番号）順に並べ、番号バッジも馬番にする
+  const gateOrder = defs.map((h, i) => i).sort((a, b) => ((room.field[a] && room.field[a].gate) || a + 1) - ((room.field[b] && room.field[b].gate) || b + 1));
+  $('rbList').innerHTML = gateOrder.map(i => {
+    const h = defs[i];
     const f = room.field[i];
     const key = f.nickname;
     const sel = rbState.picks.includes(key);
     const pi = rbState.picks.indexOf(key);
     const single = rbState.type === 'win' ? oddsSet.win[i] : (rbState.type === 'place' ? oddsSet.place[i] : null);
     return `<button class="bet-horse ${sel ? 'sel' : ''}" data-rpick="${key}">
-      <span class="bh-num">${i + 1}</span>
+      <span class="bh-num">${(f && f.gate) || i + 1}</span>
       <span class="bh-main"><span class="bh-name">${h.name}${rbState.type === 'trifecta' && sel ? ` <span style="color:#c0392b">${pi + 1}着指定</span>` : ''}</span><br>
       <span class="bh-sub">${h.style}${f && !f.npc ? ` ・ 🧑 ${f.nickname} が出走` : ' ・ NPC'}</span></span>
       ${single ? `<span class="bh-odds">${single.toFixed(1)}倍</span>` : ''}
@@ -1690,7 +1804,7 @@ $('btnWatchMode').onclick = async () => {
     const j = await apiPost('/api/watch/field', { distance: selDistance });
     const fieldDefs = j.field.map(name => horses.find(h => h.name === name)).filter(Boolean);
     betState = {
-      field: j.field, form: j.form, grade: j.grade, distance: j.distance,
+      field: j.field, form: j.form, gates: j.gates || {}, grade: j.grade, distance: j.distance,
       raceName: j.raceName, category: j.category,
       defs: fieldDefs, odds: computeOdds(fieldDefs), card: buildRaceCard(fieldDefs, j.form),
       type: 'win', picks: [], stake: 100,
@@ -1708,7 +1822,10 @@ function renderBetScreen() {
   $('betTabs').innerHTML = BET_TYPES.map(t => `<button data-bettype="${t.id}" class="${bs.type === t.id ? 'on' : ''}">${t.label}</button>`).join('');
   $('betTabs').querySelectorAll('[data-bettype]').forEach(b => b.onclick = () => { bs.type = b.dataset.bettype; bs.picks = []; sfx('click'); renderBetScreen(); });
   const need = BET_PICK_COUNT[bs.type];
-  $('betList').innerHTML = bs.defs.map((h, i) => {
+  // 枠順（フェーズ47）: 一覧は馬番（ゲート番号）順に並べ、番号バッジも馬番にする
+  const gateOrder = bs.defs.map((h, i) => i).sort((a, b) => ((bs.gates[bs.defs[a].name] || a + 1) - (bs.gates[bs.defs[b].name] || b + 1)));
+  $('betList').innerHTML = gateOrder.map(i => {
+    const h = bs.defs[i];
     const sel = bs.picks.includes(h.name);
     const pi = bs.picks.indexOf(h.name);
     const mark = bs.card.marks[h.name] || '';
@@ -1716,7 +1833,7 @@ function renderBetScreen() {
     const recent = (bs.card.recent[h.name] || []).map(x => x + '着').join(' → ');
     const single = bs.type === 'win' ? bs.odds.win[i] : (bs.type === 'place' ? bs.odds.place[i] : null);
     return `<button class="bet-horse ${sel ? 'sel' : ''}" data-pick="${h.name}">
-      <span class="bh-num">${i + 1}</span>
+      <span class="bh-num">${bs.gates[h.name] || i + 1}</span>
       <span class="bh-main"><span class="bh-name">${h.name}${bs.type === 'trifecta' && sel ? ` <span style="color:#c0392b">${pi + 1}着指定</span>` : ''}</span><br>
       <span class="bh-sub">${h.style} ・ ${formArrowClient(form)} ・ 近走 ${recent}</span></span>
       <span class="bh-mark">${mark}</span>
@@ -2206,8 +2323,15 @@ function silksTextureFor(def) {
    座標系の違い: 1人用は bodyG 内で馬が -z 向き、マルチ版は +z 向き。
    そのため固定オフセットの z 符号だけを反転し、ボーンローカルの値
    （HEAD_LOCAL、RIDER_POSE、ヘルメット位置）はそのまま使う。 */
-function makeModelHorse(horseId, num) {
-  const def = silksOf(horseId);
+function makeModelHorse(horseId, num, silksOverride) {
+  const baseSilks = silksOf(horseId);
+  /* 勝負服カスタム（フェーズ48）: 装着中のデザインがあれば、勝負服の
+     色・柄（jock/helm/pat/acc/slv）だけを差し替える。毛色・たてがみは
+     馬ごとのまま。生成テクスチャも一人称の腕メッシュ（マテリアル複製）
+     もこの def を使うため、腕の色も自動で追随する。 */
+  const def = silksOverride
+    ? { ...baseSilks, jock: silksOverride.jock, helm: silksOverride.helm, pat: silksOverride.pat || 'plain', acc: silksOverride.acc ?? silksOverride.helm, slv: silksOverride.slv ?? silksOverride.helm }
+    : baseSilks;
   const root = new THREE.Group();
   const bodyG = new THREE.Group(); root.add(bodyG);
   // --- 馬: 彫刻スキンドモデル。毛色は1人用のレシピ（頂点色の平均で割る）で着色
@@ -3229,6 +3353,7 @@ let slipActive = false, myHorseDef = null, myStyleKey = 'senko', myDayForm = 1;
 let lastCommentAt = 0, lastLeader = '', barDots = new Map(), raceClock = 0, sendAcc = 0;
 /* 1人用移植: ゲート/反則/写真判定/リプレイ/観戦カメラの状態 */
 let myGateT = 0, gatePending = null, gateT0 = 0, gatePressed = false, gateRaf = 0;
+let myGateNum = null; // 自分の枠番（フェーズ47: サーバーの枠順抽選。setupField で確定）
 /* フェーズ44: 個性・小さな不利イベント・ラップ計測の状態 */
 let myQuirk = null;                 // 自分の馬のクセ（setupField で myHorseDef から算出）
 let myStumbleUntil = 0, myJoltUntil = 0; // 接触でバランスを崩した残り時間（performance.now 基準）とカメラの衝撃
@@ -3424,6 +3549,10 @@ function startGateTimingPhase(m) {
   $('countdown').classList.add('hidden');
   showGateUI();
 }
+/* カウントダウン数字の下に出す自分の枠番（フェーズ47）。観戦では出さない */
+function gateLineHtml() {
+  return (myGateNum && !watchMode) ? `<div class="cd-gate">🚧 あなたは ${myGateNum} 番ゲート</div>` : '';
+}
 function startCountdown(m) {
   prepareRaceView(m);
   if (!watchMode) {
@@ -3459,7 +3588,7 @@ function startCountdown(m) {
       return;
     }
     const n = Math.ceil(remain / 1000);
-    if (n !== cdShown) { cdShown = n; el.innerHTML = `<span class="cd-num">${n}</span>`; sfx('beep'); }
+    if (n !== cdShown) { cdShown = n; el.innerHTML = `<span class="cd-num">${n}</span>` + gateLineHtml(); sfx('beep'); }
   };
   cdTick();
   window.__cdTimer = setInterval(cdTick, 100);
@@ -3492,6 +3621,7 @@ function setupField(field) {
   myStyleKey = STYLE_KEY[(me && me.style) || (myHorseDef && myHorseDef.style) || '先行'] || 'senko';
   myQuirk = myHorseDef ? horseQuirkOf(myHorseDef) : null; // 自分の馬のクセ（フェーズ44）
   myDayForm = (me && me.dayForm) || 1; // 当日の調子（サーバーが抽選し出走表で配布。1人用 dayForm と同じ ±0.35%）
+  myGateNum = me ? (me.gate || me.lane + 1) : null; // 自分の枠番（フェーズ47: サーバーの抽選結果）
   // スタート位置は自分のゲートレーンから（1人用 startLat と同じ決め方）
   if (me) { myLat = laneToLat(me.lane); targetLat = myLat; }
   setPace('nari', true);
@@ -3513,7 +3643,7 @@ function setupField(field) {
     });
     let mesh;
     const defNum = (horses.find(h => h.id === f.horseId) || {}).num || (i + 1);
-    if (horseTemplate) mesh = makeModelHorse(f.horseId, defNum);
+    if (horseTemplate) mesh = makeModelHorse(f.horseId, defNum, f.npc ? null : f.silks); // 勝負服カスタム（フェーズ48: 人間の騎手だけ本人の装着分）
     else { mesh = makeHorseMesh(0x8a5a2b); mesh.userData.fallback = true; }
     scene.add(mesh);
     horseMeshes.set(f.nickname, mesh);
@@ -3525,7 +3655,7 @@ function setupField(field) {
     // レースバーのドット（勝負服カラー、1人用と同じ）
     const dot = document.createElement('div');
     dot.className = 'barDot';
-    dot.style.background = '#' + silksOf(f.horseId).jock.toString(16).padStart(6, '0');
+    dot.style.background = '#' + ((f.silks && !f.npc) ? f.silks.jock : silksOf(f.horseId).jock).toString(16).padStart(6, '0');
     if (f.nickname === myName) { dot.style.outline = '2px solid #fff'; dot.style.zIndex = 3; }
     $('raceBar').appendChild(dot);
     barDots.set(f.nickname, dot);
@@ -3958,6 +4088,10 @@ function showGateUI() {
   gatePressed = false; gatePending = null;
   $('gateResult').textContent = '';
   $('gateWait').textContent = '';
+  // 自分の枠番（フェーズ47）: ゲート入り前に大きく見せる
+  $('gateNumLine').textContent = myGateNum
+    ? `🚧 あなたは ${myGateNum} 番ゲート（${myGateNum <= 6 ? '内め' : myGateNum <= 12 ? '中' : '外め'}）`
+    : '';
   $('gateUI').classList.remove('hidden');
   gateT0 = performance.now();
   cancelAnimationFrame(gateRaf);
@@ -6590,7 +6724,7 @@ $('btnAgain').onclick = () => {
   const r = await fetch('/api/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
   if (!r.ok) { localStorage.removeItem('km_token'); return; }
   const j = await r.json();
-  profile = j.profile; horses = j.horses; myName = profile.nickname;
+  profile = j.profile; horses = j.horses; silksItems = j.silksItems || []; myName = profile.nickname;
   connectWs();
   showHome();
 })();
