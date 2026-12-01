@@ -700,7 +700,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase45';
+const CLIENT_BUILD = 'phase46';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -2443,100 +2443,112 @@ function noiseTexture(base, flecks, n = 2600) {
   return t;
 }
 /* ---- 写真風キャンバステクスチャ（1人用 keiba-engine の生成法を移植） ---- */
-// 芝: 刈り目のストライプ2色＋日焼け・摩耗の斑＋葉1枚ずつのノイズで「芝生」に見せる
-function makeGrassCanvas(stripeA, stripeB, patchCols, blades) {
-  const c = document.createElement('canvas'); c.width = c.height = 512;
-  const g = c.getContext('2d');
-  g.fillStyle = stripeA; g.fillRect(0, 0, 512, 512);
-  g.fillStyle = stripeB; g.fillRect(0, 0, 256, 512);
-  g.fillStyle = 'rgba(38,66,26,0.20)'; g.fillRect(254, 0, 3, 512); g.fillRect(510, 0, 2, 512);
-  g.fillStyle = 'rgba(220,238,190,0.10)'; g.fillRect(257, 0, 5, 512); g.fillRect(0, 0, 5, 512);
-  for (let pi = 0; pi < 340; pi++) {
-    g.fillStyle = patchCols[(Math.random() * patchCols.length) | 0];
-    g.globalAlpha = 0.07 + Math.random() * 0.13; // フェーズ28: 斑を強め平坦さを消す
-    g.beginPath(); g.ellipse(Math.random() * 512, Math.random() * 512, 16 + Math.random() * 70, 10 + Math.random() * 44, Math.random() * 3, 0, 7); g.fill();
+/* ---- 芝（フェーズ46: 写真ベースに差し替え） ----
+   ベースは Poly Haven「leafy_grass」（CC0）の写真を、競馬場の芝らしく
+   緑寄りに色調整したもの（assets/leafy_grass_diff_1k.jpg、取込時に調整済み）。
+   刈り目ストライプ・斑・葉ノイズだけを写真の上に重ねて競馬場らしさを保つ。
+   写真の読込前は単色＋ストライプで代替し、読込完了後に同じキャンバスへ
+   描き直して全テクスチャを差し替える（CanvasTexture の needsUpdate）。 */
+let grassPhotoImg = null, grassPhotoLoaded = false;
+const grassTexRegistry = [];
+function loadPhotoImage(src) {
+  return new Promise(res => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = () => res(null);
+    i.src = src;
+  });
+}
+function paintGrassCanvas(c, infield) {
+  const S = c.width, g = c.getContext('2d');
+  if (grassPhotoImg) {
+    const tiles = infield ? 3 : 2; // 内馬場は細かく、外周は大きくタイリング（写真は継ぎ目なし素材）
+    const ts = S / tiles;
+    for (let ty = 0; ty < tiles; ty++) for (let tx = 0; tx < tiles; tx++) g.drawImage(grassPhotoImg, tx * ts, ty * ts, ts, ts);
+  } else {
+    g.fillStyle = infield ? '#55853c' : '#5d8a44'; g.fillRect(0, 0, S, S);
   }
-  // 大きな色のうねり（フェーズ28: 遠景でものっぺりしないよう低周波の濃淡）
-  for (let pi = 0; pi < 26; pi++) {
+  // 刈り目ストライプ: 左半分を一段暗く＋境界に影とハイライト（従来キャンバスの構図を踏襲）
+  g.fillStyle = infield ? 'rgba(28,54,19,0.17)' : 'rgba(28,54,19,0.14)'; g.fillRect(0, 0, S / 2, S);
+  g.fillStyle = 'rgba(22,44,15,0.28)'; g.fillRect(S / 2 - 2, 0, 3, S); g.fillRect(S - 2, 0, 2, S);
+  g.fillStyle = 'rgba(224,240,194,0.10)'; g.fillRect(S / 2 + 1, 0, 5, S); g.fillRect(0, 0, 5, S);
+  // 斑・日焼け（写真側にも自然なムラがあるため従来より弱めに）
+  const patchCols = infield
+    ? ['#649250', '#426e2f', '#759a52', '#557f3c', '#7f9a55', '#4a7534']
+    : ['#6d9a52', '#4c7834', '#7a9a4e', '#5d8547', '#8a9a58', '#527a38'];
+  for (let pi = 0; pi < 200; pi++) {
     g.fillStyle = patchCols[(Math.random() * patchCols.length) | 0];
-    g.globalAlpha = 0.05 + Math.random() * 0.07;
-    g.beginPath(); g.ellipse(Math.random() * 512, Math.random() * 512, 60 + Math.random() * 150, 40 + Math.random() * 100, Math.random() * 3, 0, 7); g.fill();
+    g.globalAlpha = 0.05 + Math.random() * 0.09;
+    g.beginPath(); g.ellipse(Math.random() * S, Math.random() * S, 16 + Math.random() * 70, 10 + Math.random() * 44, Math.random() * 3, 0, 7); g.fill();
   }
-  for (let wi = 0; wi < 170; wi++) {
+  for (let wi = 0; wi < 110; wi++) {
     g.fillStyle = Math.random() < 0.5 ? '#93a05c' : '#a8a468';
-    g.globalAlpha = 0.06 + Math.random() * 0.11; // フェーズ28: 日焼け斑も少し強く
-    g.beginPath(); g.ellipse(Math.random() * 512, Math.random() * 512, 5 + Math.random() * 20, 3 + Math.random() * 12, Math.random() * 3, 0, 7); g.fill();
+    g.globalAlpha = 0.04 + Math.random() * 0.08;
+    g.beginPath(); g.ellipse(Math.random() * S, Math.random() * S, 5 + Math.random() * 20, 3 + Math.random() * 12, Math.random() * 3, 0, 7); g.fill();
   }
   g.globalAlpha = 1;
+  // 葉1枚ずつのノイズ（至近距離の質感を写真の上に薄く足す）
   const cols = ['#446f2e', '#5c8a42', '#6f9c50', '#527f39', '#7fa85e', '#3e662b'];
+  const blades = infield ? 15000 : 10000;
   for (let i = 0; i < blades; i++) {
     g.fillStyle = cols[(Math.random() * cols.length) | 0];
-    g.globalAlpha = 0.22 + Math.random() * 0.42;
-    g.fillRect(Math.random() * 512, Math.random() * 512, 1.4, 2.4 + Math.random() * 2.4);
+    g.globalAlpha = 0.13 + Math.random() * 0.25;
+    g.fillRect(Math.random() * S, Math.random() * S, 1.4, 2.4 + Math.random() * 2.4);
   }
   g.globalAlpha = 1;
-  return c;
 }
 let grassCanvasCache = null, infieldCanvasCache = null;
 function grassTexture(rx, ry, infield = false) {
-  // 内馬場は1人用と同じく一段深い緑の専用キャンバス（外周の芝より落ち着いた色）
+  // 内馬場は1人用と同じく一段深い緑（写真のタイリング数とストライプ濃度で差を付ける）
   let cv;
   if (infield) {
     if (!infieldCanvasCache) {
-      // フェーズ28: ストライプ2色の明度差を広げ、刈り目が遠景でも読めるようにした
-      infieldCanvasCache = makeGrassCanvas('#619146', '#3f6d2c',
-        ['#649250', '#426e2f', '#759a52', '#557f3c', '#7f9a55', '#4a7534'], 42000);
+      infieldCanvasCache = document.createElement('canvas');
+      infieldCanvasCache.width = infieldCanvasCache.height = 512;
+      paintGrassCanvas(infieldCanvasCache, true);
     }
     cv = infieldCanvasCache;
   } else {
     if (!grassCanvasCache) {
-      grassCanvasCache = makeGrassCanvas('#679a4c', '#447632',
-        ['#6d9a52', '#4c7834', '#7a9a4e', '#5d8547', '#8a9a58', '#527a38'], 30000);
+      grassCanvasCache = document.createElement('canvas');
+      grassCanvasCache.width = grassCanvasCache.height = 512;
+      paintGrassCanvas(grassCanvasCache, false);
     }
     cv = grassCanvasCache;
   }
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  grassTexRegistry.push(t);
   return t;
 }
-// ダート: ほぼ白の下地（マテリアル色で馬場状態の色付けが効く）に、
-// 斑・内側の踏み荒らされた帯・ハロー目・轍・蹄跡・土塊を重ねる。
+loadPhotoImage('assets/leafy_grass_diff_1k.jpg').then(img => {
+  if (!img) return; // 読めなければ従来の生成キャンバスのまま
+  grassPhotoImg = img; grassPhotoLoaded = true;
+  if (grassCanvasCache) paintGrassCanvas(grassCanvasCache, false);
+  if (infieldCanvasCache) paintGrassCanvas(infieldCanvasCache, true);
+  grassTexRegistry.forEach(t => { t.needsUpdate = true; });
+});
+// ダートの「競馬場らしい描き込み」専用キャンバス（フェーズ46で分離）:
+// ベースの色・粒度は写真PBR（park_dirt）が担い、ここは透明地に
+// 踏み荒らし帯・ハロー目・轍・蹄跡・掘り返し・砂飛散だけを描く。
+// 写真リボンの上に薄く重ねるオーバーレイとして使う。
 // キャンバス x=進行方向（リボンの u）、y=横方向。UV v=0 が内側なので、
-// 踏み荒らし帯と蹄跡の密集はキャンバス下端（y=512側）に寄せる。
-// フェーズ28: タイルを 1024×512・14m に拡大（繰り返し感の低減）、
-// 大スケールの色むら・ハロー溝のコントラスト・縁の砂飛散を追加し、
-// 遠景でも「一様な茶色の帯」に潰れないようにした。
-function makeDirtCanvas() {
+// 踏み荒らし帯と蹄跡の密集はキャンバス下端（y=512側）に寄せる（従来どおり）。
+function makeDirtMarksCanvas() {
   const W = 1024, H = 512;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d'); g.fillStyle = '#ece5d8'; g.fillRect(0, 0, W, H);
-  // 大スケールの色むら（遠くから見たときの単調さを消す。タイル内でも場所ごとに違う顔になる）
-  for (let pi = 0; pi < 26; pi++) {
-    const dark = Math.random() < 0.55;
-    g.fillStyle = dark ? 'rgba(110,84,54,' + (0.05 + Math.random() * 0.06) + ')' : 'rgba(255,250,238,' + (0.04 + Math.random() * 0.05) + ')';
-    g.beginPath(); g.ellipse(Math.random() * W, Math.random() * H, 120 + Math.random() * 300, 40 + Math.random() * 110, 0, 0, 7); g.fill();
-  }
-  // 湿った部分の色むら（少し暗く沈む大きな斑）
-  for (let pi = 0; pi < 7; pi++) {
-    g.fillStyle = 'rgba(88,66,44,' + (0.05 + Math.random() * 0.06) + ')';
-    g.beginPath(); g.ellipse(Math.random() * W, Math.random() * H, 90 + Math.random() * 190, 30 + Math.random() * 80, 0, 0, 7); g.fill();
-  }
-  for (let pi = 0; pi < 130; pi++) {
-    const dark = Math.random() < 0.55;
-    g.fillStyle = dark ? 'rgba(122,96,64,' + (0.04 + Math.random() * 0.07) + ')' : 'rgba(255,250,238,' + (0.04 + Math.random() * 0.06) + ')';
-    g.beginPath(); g.ellipse(Math.random() * W, Math.random() * H, 26 + Math.random() * 90, 16 + Math.random() * 54, Math.random() * 0.6 - 0.3, 0, 7); g.fill();
-  }
-  // 内側の踏み荒らし帯（フェーズ28: 最大濃度 0.20→0.30 に強化。フェーズ44: 掘れ感をさらに濃く 0.26/0.38）
+  const g = c.getContext('2d');
+  // 内側の踏み荒らし帯（フェーズ44の濃度を維持）
   const band = g.createLinearGradient(0, 0, 0, H);
   band.addColorStop(0, 'rgba(255,248,232,0.05)'); band.addColorStop(0.38, 'rgba(104,80,52,0.04)');
   band.addColorStop(0.62, 'rgba(104,80,52,0.26)'); band.addColorStop(1, 'rgba(104,80,52,0.38)');
   g.fillStyle = band; g.fillRect(0, 0, W, H);
-  // 多くの馬が通るライン（内から約1/3）の帯も少し暗くする（フェーズ44: 0.13→0.17）
+  // 多くの馬が通るライン（内から約1/3）の帯も少し暗くする
   const laneBand = g.createLinearGradient(0, H * 0.55, 0, H * 0.92);
   laneBand.addColorStop(0, 'rgba(96,72,46,0)'); laneBand.addColorStop(0.5, 'rgba(96,72,46,0.17)'); laneBand.addColorStop(1, 'rgba(96,72,46,0)');
   g.fillStyle = laneBand; g.fillRect(0, H * 0.55, W, H * 0.37);
-  // ハロー掛けの溝（進行方向の縦溝。フェーズ28: 間隔に揺らぎ＋濃淡を強化）
+  // ハロー掛けの溝（進行方向の縦溝。間隔に揺らぎ＋濃淡）
   for (let hy = 2; hy < H; hy += 3.6 + Math.random() * 1.8) {
     g.fillStyle = 'rgba(110,86,56,' + (0.09 + Math.random() * 0.08) + ')'; g.fillRect(0, hy, W, 1.2);
     g.fillStyle = 'rgba(255,250,240,' + (0.06 + Math.random() * 0.06) + ')'; g.fillRect(0, hy + 1.9, W, 1);
@@ -2556,16 +2568,16 @@ function makeDirtCanvas() {
     g.beginPath(); g.arc(0, 0, 4.6, Math.PI * 0.95, Math.PI * 2.05); g.stroke();
     g.fillStyle = 'rgba(96,74,46,0.30)';
     g.beginPath(); g.ellipse(0, 0.6, 3.6, 4.4, 0, 0, 7); g.fill();
-    g.fillStyle = 'rgba(255,248,234,0.20)';
+    g.fillStyle = 'rgba(255,248,234,0.12)'; // フェーズ46: 写真地の上では明部が斑点状に浮くため弱める
     g.beginPath(); g.ellipse(0, -1.4, 2.4, 1.8, 0, 0, 7); g.fill();
     g.restore();
   }
-  for (let hi = 0; hi < 1550; hi++) { // フェーズ44: 蹄跡を増やして踏み荒らし感を強める（1150→1550）
+  for (let hi = 0; hi < 1550; hi++) { // 蹄跡（フェーズ44の密度を維持）
     const onLine = Math.random() < 0.62;
     const hx = Math.random() * W, hy2 = onLine ? H - Math.pow(Math.random(), 1.5) * 300 : Math.random() * H;
     hoof(hx, hy2, 0.75 + Math.random() * 0.6, (Math.random() - 0.5) * 0.5);
   }
-  // 掘り返された土の濃い斑（フェーズ44: 内側の帯にだけ足す）
+  // 掘り返された土の濃い斑（内側の帯にだけ）
   for (let ci2 = 0; ci2 < 46; ci2++) {
     g.fillStyle = 'rgba(88,64,40,' + (0.10 + Math.random() * 0.12) + ')';
     g.beginPath(); g.ellipse(Math.random() * W, H * 0.55 + Math.random() * H * 0.45, 14 + Math.random() * 42, 5 + Math.random() * 12, 0, 0, 7); g.fill();
@@ -2577,26 +2589,6 @@ function makeDirtCanvas() {
     g.fillStyle = 'rgba(255,246,226,' + (0.10 + Math.random() * 0.22) + ')';
     g.fillRect(Math.random() * W, ey, 1.4 + Math.random() * 2.2, 1.2 + Math.random() * 1.6);
   }
-  for (let j = 0; j < 48000; j++) { const d = Math.random();
-    g.fillStyle = d < 0.52 ? 'rgba(102,78,52,' + (0.10 + Math.random() * 0.26) + ')' : 'rgba(255,250,240,' + (0.09 + Math.random() * 0.22) + ')';
-    g.fillRect(Math.random() * W, Math.random() * H, 1.7, 1.7); }
-  for (let cj = 0; cj < 1700; cj++) { const cv = 96 + ((Math.random() * 60) | 0);
-    g.fillStyle = 'rgba(' + cv + ',' + (cv - 18) + ',' + (cv - 42) + ',' + (0.25 + Math.random() * 0.3) + ')';
-    g.beginPath(); g.ellipse(Math.random() * W, Math.random() * H, 1.6 + Math.random() * 2.6, 1.2 + Math.random() * 1.8, Math.random() * 3, 0, 7); g.fill(); }
-  return c;
-}
-// ダートのバンプ（凹凸）: 色は付けず、斜光で踏み跡が浮くようにする
-// フェーズ28: カラー側に合わせて 512×256 に拡大
-function makeDirtBumpCanvas() {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
-  const g = c.getContext('2d'); g.fillStyle = '#808080'; g.fillRect(0, 0, 512, 256);
-  for (let i = 0; i < 10400; i++) { const v = 88 + ((Math.random() * 84) | 0);
-    g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')';
-    g.beginPath(); g.ellipse(Math.random() * 512, Math.random() * 256, 1.4 + Math.random() * 3.6, 1 + Math.random() * 2.2, Math.random() * 3, 0, 7); g.fill(); }
-  for (let s = 0; s < 420; s++) { const v2 = 70 + ((Math.random() * 50) | 0);
-    g.strokeStyle = 'rgba(' + v2 + ',' + v2 + ',' + v2 + ',0.55)'; g.lineWidth = 1.6;
-    const x = Math.random() * 512, y = Math.random() * 256;
-    g.beginPath(); g.arc(x, y, 3.4 + Math.random() * 2, Math.PI * 0.95, Math.PI * 2.05); g.stroke(); }
   return c;
 }
 // スタンドの観客: 実物は落ち着いたグレーの塊に見えるので、彩度を抑えたドットで表現（1人用と同方針）
@@ -3159,8 +3151,10 @@ function initThree() {
   sunLight.shadow.bias = -0.0004; sunLight.shadow.normalBias = 0.03;
   scene.add(sunLight); scene.add(sunLight.target);
   const fill = new THREE.DirectionalLight(0xdfeaf2, 0.26); fill.position.set(-90, 50, -70); scene.add(fill); // フェーズ22: 0.18→0.26（逆光側のフィルを強め影を柔らかく）
-  // 地面: 外周の芝（1人用の刈り目ストライプ芝テクスチャ）
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(1460, 48), new THREE.MeshStandardMaterial({ map: grassTexture(90, 90), color: 0xc9ccc0, roughness: 1 }));
+  // 地面: 外周の芝（フェーズ46: 写真ベース＋刈り目ストライプ。法線マップで葉の凹凸も足す）
+  const grassNorTex = new THREE.TextureLoader().load('assets/leafy_grass_nor_1k.jpg');
+  grassNorTex.wrapS = grassNorTex.wrapT = THREE.RepeatWrapping; grassNorTex.repeat.set(180, 180); grassNorTex.anisotropy = 8;
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(1460, 48), new THREE.MeshStandardMaterial({ map: grassTexture(90, 90), normalMap: grassNorTex, normalScale: new THREE.Vector2(0.35, 0.35), color: 0xc2c7ba, roughness: 1 }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.03; ground.receiveShadow = true; scene.add(ground);
   // 内馬場の芝（フェーズ31: スタジアム形状に合わせ、中心線から12.5m内側の輪郭で切り出す）
   const infShape = new THREE.Shape();
@@ -3172,20 +3166,32 @@ function initThree() {
     infShape.lineTo(-iR, -ST_HL);
     infShape.absarc(0, -ST_HL, iR, Math.PI, Math.PI * 2, false);
   }
-  const infield = new THREE.Mesh(new THREE.ShapeGeometry(infShape, 24), new THREE.MeshStandardMaterial({ map: grassTexture(0.06, 0.06, true), color: 0xdfe4d2, roughness: 1 })); // ShapeGeometry の UV は実寸(m)なので repeat は 1/タイル長
+  const infieldNorTex = new THREE.TextureLoader().load('assets/leafy_grass_nor_1k.jpg');
+  infieldNorTex.wrapS = infieldNorTex.wrapT = THREE.RepeatWrapping; infieldNorTex.repeat.set(0.12, 0.12); infieldNorTex.anisotropy = 8; // UV は実寸(m): 法線は色の2倍の細かさでタイリング
+  const infield = new THREE.Mesh(new THREE.ShapeGeometry(infShape, 24), new THREE.MeshStandardMaterial({ map: grassTexture(0.06, 0.06, true), normalMap: infieldNorTex, normalScale: new THREE.Vector2(0.35, 0.35), color: 0xdde2d2, roughness: 1 })); // ShapeGeometry の UV は実寸(m)なので repeat は 1/タイル長
   infield.rotation.x = -Math.PI / 2; infield.position.y = 0.0; infield.receiveShadow = true; scene.add(infield);
-  // ダートコース（1人用の写真風ダート: 蹄跡・ハロー目・踏み荒らし帯＋バンプで凹凸感）
-  const dirtTex = new THREE.CanvasTexture(makeDirtCanvas());
-  dirtTex.wrapS = dirtTex.wrapT = THREE.RepeatWrapping; dirtTex.colorSpace = THREE.SRGBColorSpace; dirtTex.anisotropy = 8;
-  const dirtBumpTex = new THREE.CanvasTexture(makeDirtBumpCanvas());
-  dirtBumpTex.wrapS = dirtBumpTex.wrapT = THREE.RepeatWrapping;
-  dirtMatRef = new THREE.MeshStandardMaterial({ map: dirtTex, bumpMap: dirtBumpTex, bumpScale: 0.9, color: 0xbaa27e, roughness: 1 }); // 色味は1人用と同値（旧 0xd8c6a2 は白っぽく洗い出されて見えた）
+  // ダートコース（フェーズ46: ベースを写真PBRに差し替え）
+  // Poly Haven「park_dirt」（CC0）の diffuse＋法線を約4.7mタイルで敷き、
+  // 競馬場の描き込み（蹄跡・ハロー目・踏み荒らし帯）は透明オーバーレイで重ねる。
+  const dirtTex = new THREE.TextureLoader().load('assets/park_dirt_diff_1k.jpg');
+  dirtTex.wrapS = dirtTex.wrapT = THREE.RepeatWrapping; dirtTex.repeat.set(3, 5); // リボンUV: u=14m周期×3 / v=全幅23m×5 ≒ 4.7m四方タイル
+  dirtTex.colorSpace = THREE.SRGBColorSpace; dirtTex.anisotropy = 8;
+  const dirtNorTex = new THREE.TextureLoader().load('assets/park_dirt_nor_1k.jpg');
+  dirtNorTex.wrapS = dirtNorTex.wrapT = THREE.RepeatWrapping; dirtNorTex.repeat.set(3, 5); dirtNorTex.anisotropy = 8;
+  dirtMatRef = new THREE.MeshStandardMaterial({ map: dirtTex, normalMap: dirtNorTex, normalScale: new THREE.Vector2(0.65, 0.65), color: 0xf7f1e6, roughness: 1 }); // 色は写真前提（馬場状態では後段で切替）
   // ダート幅・白線・ラチ位置は1人用と同一寸法（TRACK_HW=11.5、ラチは +0.9）。
   // 横位置クランプ LAT_MAX=9.7 は元々1人用と同値で、最内まで寄せたときの
   // 余白は ダート端まで 11.5-9.69≒1.8m / ラチまで 12.4-9.69≒2.7m になる。
   // 旧寸法（ダート23.4・ラチ±12.6）は余白が約0.2m広く「壁が遠い」感覚だった。
   const dirt = ribbon(0, 23.0, 0.02, dirtMatRef, 14); // フェーズ28: タイル長 7→14m（1024幅キャンバスで密度は維持しつつ繰り返し周期を半分に）
   scene.add(dirt);
+  // 描き込みオーバーレイ（フェーズ46）: 蹄跡・ハロー目・踏み荒らし帯・轍・掘り返し・砂飛散を
+  // 透明キャンバスで写真の上に重ねる。白線（y=0.035）より下、写真リボン（0.02）より上に置く。
+  const dirtMarkTex = new THREE.CanvasTexture(makeDirtMarksCanvas());
+  dirtMarkTex.wrapS = dirtMarkTex.wrapT = THREE.RepeatWrapping; dirtMarkTex.colorSpace = THREE.SRGBColorSpace; dirtMarkTex.anisotropy = 8;
+  const dirtMarks = ribbon(0, 23.0, 0.028, new THREE.MeshStandardMaterial({ map: dirtMarkTex, transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }), 14);
+  dirtMarks.renderOrder = 1;
+  scene.add(dirtMarks);
   // コース両端の白線
   const lineMat = new THREE.MeshStandardMaterial({ color: 0xf5f2e8, roughness: 1 });
   scene.add(ribbon(-11.2, 0.3, 0.035, lineMat));
@@ -3346,7 +3352,10 @@ function applyRaceMeta(meta) {
   raceNameNow = meta.raceName || ''; raceCatNow = meta.category || '';
   nextGrade = meta.grade || nextGrade;
   $('condTag').textContent = raceGoing.name; // 1人用と同じく「良馬場」等の表示名そのまま
-  if (dirtMatRef) dirtMatRef.color.set(raceGoing.id === 'ju' ? 0x77603f : raceGoing.id === 'yaya' ? 0xa1845b : 0xb2966c); // 馬場別の色は1人用と同値（良の旧値 0xd8c6a2 は白すぎた）
+  if (dirtMatRef) { // フェーズ46: 写真テクスチャ前提の馬場別色（乗算なので暗くしすぎない）＋重いほど粗さを下げて湿った光沢に
+    const gv = raceGoing.id === 'ju' ? { c: 0x9c8668, r: 0.72 } : raceGoing.id === 'yaya' ? { c: 0xcdbb9e, r: 0.88 } : { c: 0xf7f1e6, r: 1 };
+    dirtMatRef.color.set(gv.c); dirtMatRef.roughness = gv.r;
+  }
   // 距離バーの目印はレース距離に合わせて置き直す
   // フェーズ33: 旧式（1人用由来）は実コースのコーナー入口とずれていたため、
   // 第3コーナー入口／第4コーナー入口の「残り距離」（距離に依らない実測値）に合わせる。
@@ -3585,67 +3594,84 @@ function makeBoardMesh(text, bg, fg, wide) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.7), new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide }));
 }
-/* ---------- 外周の樹木ライン＋遠景帯（フェーズ17→45で作り替え） ----------
-   フェーズ17の低ポリ樹冠（二十面体＋フラットシェーディング）は「プラス
-   チックのおもちゃみたい」「葉っぱの形がおもちゃっぽい」との指摘を受け、
-   フェーズ45で方式を変更した:
-   - 近〜中距離の木: 葉の斑点を描き込んだ写真風テクスチャの十字ビルボード
-     （交差2平面）を InstancedMesh で配置。幹もテクスチャに描き込む。
-     色は彩度を落とした緑の濃淡（黄緑〜深緑）で、素材は完全マット
-     （roughness 1・metalness 0）。1本ごとに色調を少しずつ変える。
-   - 地平線対策: 外周のさらに外側（約235m）に写真風の森林シルエット帯
-     （帯状テクスチャ＋既存フォグの霞）を一周させ、地平線の帯を消す。
+/* ---------- 外周の樹木ライン＋遠景帯（フェーズ17→45→46で作り替え） ----------
+   フェーズ45の十字ビルボード（交差2平面）は「ペラペラ」との指摘を受け、
+   フェーズ46で葉カードクラスタ方式に変更した:
+   - 樹冠の体積（楕円体状の広がり）の中に、葉クラスターの写真風テクスチャ
+     を貼った小平面（カード）を1本あたり8枚、多角度（縦・横・水平・斜め）
+     に配置する。どの角度から見ても葉の重なりが残り、厚みが出る。
+   - 幹は細テーパーの円柱を別 InstancedMesh で描く（カード側のテクスチャ
+     には幹を含めない）。
+   - 葉の質感はフェーズ45の写真風路線を維持: 斑点の描き込みで葉の集まり
+     を作り、色は彩度を落とした黄緑〜深緑の濃淡、素材は完全マット
+     （roughness 1・metalness 0）。単色の塊・プラスチック感には戻さない。
+   - カードのインスタンスは「スロット（枚目）→木」の順に並べ、画質
+     モード「軽い」では InstancedMesh.count を絞って後半のスロットを
+     落とせるようにした（コア4枚だけ残す）。描画コールはバリアント×1
+     ＋幹×1で増やさない。
+   - 地平線対策の遠景森林帯（フェーズ45）はそのまま維持。
    配置ルールは従来どおり（場内には入れない・スタンド裏は空ける・決定的
-   配置）。描画は InstancedMesh×3バリアント＋帯1枚でコール増は最小限、
-   三角形数は旧方式（幹＋樹冠 約5万）より大幅に少ない。 */
-function makeTreeTexture(variant) {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 640;
+   配置）。三角形数は1本あたり カード8枚×2＋幹10＝26（旧十字は4）で、
+   樹木ライン全体でも旧低ポリ方式（約5万）より大幅に少ない。 */
+function makeLeafClusterTexture(variant) {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
   const g = c.getContext('2d');
-  let seed = 9100 + variant * 977;
+  let seed = 7300 + variant * 1313;
   const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-  const cx = 256 + (rnd() - 0.5) * 36;
-  // 樹冠クラスター（塊の骨格。バリアントごとに配置が変わる）
-  const clusters = [
-    { x: cx, y: 218, r: 150 }, { x: cx - 108, y: 288, r: 92 }, { x: cx + 110, y: 280, r: 96 },
-    { x: cx - 54, y: 138, r: 98 }, { x: cx + 66, y: 130, r: 90 }, { x: cx + 2, y: 332, r: 106 },
-  ].map(cl => ({ x: cl.x + (rnd() - 0.5) * 26, y: cl.y + (rnd() - 0.5) * 22, r: cl.r * (0.9 + rnd() * 0.2) }));
-  // 幹と主枝（樹冠の下に隠れる部分も含めて描く）
-  g.strokeStyle = '#46351f'; g.lineCap = 'round';
-  g.lineWidth = 18; g.beginPath(); g.moveTo(cx - 5, 644); g.quadraticCurveTo(cx + 9, 500, cx, 330); g.stroke();
-  g.lineWidth = 8;
-  for (const cl of clusters.slice(0, 5)) { g.beginPath(); g.moveTo(cx, 345); g.quadraticCurveTo((cx + cl.x) / 2, (345 + cl.y) / 2 + 18, cl.x, cl.y + cl.r * 0.35); g.stroke(); }
-  g.lineWidth = 11; g.beginPath(); g.moveTo(cx - 5, 644); g.lineTo(cx - 26, 612); g.moveTo(cx - 5, 644); g.lineTo(cx + 18, 614); g.stroke(); // 根張り
-  // 1) シルエット: クラスターを暗い渋緑で塗り、一体の塊にする
-  for (const cl of clusters) { g.fillStyle = 'hsl(97, 23%, 18%)'; g.beginPath(); g.arc(cl.x, cl.y, cl.r, 0, 7); g.fill(); }
-  // 2) 葉の斑点: 小さな楕円を大量に打ち、葉の集まりの質感を作る
-  const speckle = (n, pick, cols, rMin, rMax) => {
+  // 塊の骨格: 中心＋周辺の小クラスターで不規則な輪郭を作る
+  const blobs = [{ x: 128, y: 128, r: 72 }];
+  for (let i = 0; i < 7; i++) {
+    const a = rnd() * Math.PI * 2, d = 50 + rnd() * 32;
+    blobs.push({ x: 128 + Math.cos(a) * d, y: 128 + Math.sin(a) * d * 0.92, r: 32 + rnd() * 26 });
+  }
+  // 1) シルエット: 暗い渋緑で塗って一体の塊にする
+  for (const b of blobs) { g.fillStyle = 'hsl(97, 23%, 18%)'; g.beginPath(); g.arc(b.x, b.y, b.r, 0, 7); g.fill(); }
+  // 2) 葉の斑点（中間調→影→日向の順に重ねる）
+  const speckle = (n, cols, rMin, rMax, upperBias) => {
     for (let i = 0; i < n; i++) {
-      const cl = pick(); if (!cl) continue;
-      const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * cl.r * 0.98;
-      const x = cl.x + Math.cos(a) * d, y = cl.y + Math.sin(a) * d * 0.94;
+      const b = blobs[(rnd() * blobs.length) | 0];
+      const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * b.r * 0.98;
+      const x = b.x + Math.cos(a) * d, y = b.y + Math.sin(a) * d * 0.94;
+      if (upperBias && y > 132 && rnd() < 0.62) continue; // 日向は上半分に寄せる
       g.fillStyle = cols[(rnd() * cols.length) | 0];
       g.beginPath(); g.ellipse(x, y, rMin + rnd() * (rMax - rMin), (rMin + rnd() * (rMax - rMin)) * 0.55, rnd() * 3.2, 0, 7); g.fill();
     }
   };
-  const anyCl = () => clusters[(rnd() * clusters.length) | 0];
-  const topCl = () => clusters[3 + ((rnd() * 2) | 0)] || clusters[0];
-  const lowCl = () => (rnd() < 0.6 ? clusters[5] : clusters[(rnd() * clusters.length) | 0]);
-  speckle(2300, anyCl, ['hsl(88, 30%, 26%)', 'hsl(96, 32%, 29%)', 'hsl(104, 28%, 24%)', 'hsl(80, 27%, 31%)', 'hsl(110, 25%, 27%)'], 2.2, 5.6); // 中間調
-  speckle(950, lowCl, ['hsl(104, 26%, 13%)', 'hsl(112, 24%, 15%)', 'hsl(96, 22%, 16%)'], 2.4, 6.0); // 影（下部に多め）
-  speckle(700, topCl, ['hsl(72, 38%, 43%)', 'hsl(78, 36%, 47%)', 'hsl(84, 33%, 40%)'], 1.8, 4.4); // 日向（上部・黄緑）
-  // 3) 輪郭の葉: クラスターの縁に沿って打ち、ギザギザした葉縁にする
-  for (const cl of clusters) {
-    const n = Math.round(cl.r * 0.55);
+  speckle(1500, ['hsl(88, 30%, 26%)', 'hsl(96, 32%, 29%)', 'hsl(104, 28%, 24%)', 'hsl(80, 27%, 31%)', 'hsl(110, 25%, 27%)'], 2.0, 5.0, false);
+  speckle(520, ['hsl(104, 26%, 13%)', 'hsl(112, 24%, 15%)', 'hsl(96, 22%, 16%)'], 2.2, 5.4, false);
+  speckle(430, ['hsl(72, 38%, 43%)', 'hsl(78, 36%, 47%)', 'hsl(84, 33%, 40%)'], 1.6, 4.0, true);
+  // 3) 輪郭の葉: 縁に沿って打ってギザギザした葉縁にする
+  for (const b of blobs) {
+    const n = Math.round(b.r * 0.8);
     for (let i = 0; i < n; i++) {
-      const a = rnd() * Math.PI * 2, d = cl.r * (0.92 + rnd() * 0.14);
-      const x = cl.x + Math.cos(a) * d, y = cl.y + Math.sin(a) * d * 0.94;
+      const a = rnd() * Math.PI * 2, d = b.r * (0.9 + rnd() * 0.16);
+      const x = b.x + Math.cos(a) * d, y = b.y + Math.sin(a) * d * 0.94;
       g.fillStyle = rnd() < 0.5 ? 'hsl(94, 28%, 22%)' : 'hsl(84, 30%, 33%)';
-      g.beginPath(); g.ellipse(x, y, 2 + rnd() * 3.4, 1.4 + rnd() * 2, rnd() * 3.2, 0, 7); g.fill();
+      g.beginPath(); g.ellipse(x, y, 1.8 + rnd() * 3, 1.2 + rnd() * 1.8, rnd() * 3.2, 0, 7); g.fill();
     }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   return tex;
+}
+/* 樹冠カードの配置スロット（単位木空間: 樹高は約13、樹冠中心は高さ約7.4）。
+   前半4枚がコア（画質「軽い」でも残す）、後半4枚は厚み増し用。
+   p: 樹冠中心からのオフセット / s: カード一辺(m) / yaw・pitch・roll(rad) */
+const TREE_CARD_SLOTS = [
+  { p: [0, 7.4, 0], s: 5.8, yaw: 0.0, pitch: 0, roll: 0 },
+  { p: [0, 7.4, 0], s: 5.8, yaw: Math.PI / 2, pitch: 0, roll: 0 },
+  { p: [0, 9.4, 0], s: 4.6, yaw: 0.6, pitch: -Math.PI / 2, roll: 0 },
+  { p: [0, 5.7, 0], s: 4.8, yaw: 0.9, pitch: 0.25, roll: 0.1 },
+  { p: [-2.0, 7.9, 0.6], s: 4.3, yaw: 0.4, pitch: 0.1, roll: -0.08 },
+  { p: [2.0, 7.9, -0.6], s: 4.3, yaw: 1.2, pitch: -0.15, roll: 0.06 },
+  { p: [0.5, 8.7, 2.0], s: 4.1, yaw: 0.2, pitch: 0.35, roll: 0 },
+  { p: [-0.5, 6.7, -2.0], s: 4.1, yaw: 1.5, pitch: -0.3, roll: 0.12 },
+];
+const TREE_CORE_SLOTS = 4;
+let treeLeafMeshes = []; // { im, trees, slots } — 画質モード連動の密度調整用
+function applyTreeDensity() {
+  const n = qualityMode === 'light' ? TREE_CORE_SLOTS : TREE_CARD_SLOTS.length;
+  for (const t of treeLeafMeshes) t.im.count = Math.min(t.slots, n) * t.trees;
 }
 function buildTreeLine() {
   let seed = 20261127;
@@ -3674,33 +3700,59 @@ function buildTreeLine() {
       });
     }
   }
-  // 十字ビルボード（交差2平面）×3バリアント。幹・葉ともテクスチャ内。
-  const geo = new THREE.PlaneGeometry(11, 13);
-  geo.translate(0, 6.5, 0);
+  // 幹: 細テーパーの円柱を全木分まとめて1つの InstancedMesh で
+  const trunkGeo = new THREE.CylinderGeometry(0.13, 0.30, 5.4, 5, 1, true);
+  trunkGeo.translate(0, 2.7, 0);
+  const trunkIM = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x4c3a24, roughness: 1, metalness: 0 }), trees.length);
+  {
+    const dummy = new THREE.Object3D();
+    trees.forEach((tr, i) => {
+      dummy.position.set(tr.x, 0, tr.z);
+      dummy.rotation.set(0, tr.rot, 0);
+      dummy.scale.set(tr.s, tr.s, tr.s);
+      dummy.updateMatrix();
+      trunkIM.setMatrixAt(i, dummy.matrix);
+    });
+    trunkIM.instanceMatrix.needsUpdate = true;
+  }
+  scene.add(trunkIM);
+  // 葉カード: バリアント別 InstancedMesh。インスタンスは「スロット→木」の
+  // 順に並べ、「軽い」モードでは count を絞って後半スロットを落とせる。
+  const cardGeo = new THREE.PlaneGeometry(1, 1);
   const byVariant = [[], [], []];
   trees.forEach((tr, i) => byVariant[i % 3].push(tr));
+  treeLeafMeshes = [];
   byVariant.forEach((list, v) => {
     if (!list.length) return;
-    const mat = new THREE.MeshStandardMaterial({ map: makeTreeTexture(v), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, metalness: 0 });
-    const im = new THREE.InstancedMesh(geo, mat, list.length * 2);
-    const dummy = new THREE.Object3D(), col = new THREE.Color();
+    const mat = new THREE.MeshStandardMaterial({ map: makeLeafClusterTexture(v), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 1, metalness: 0 });
+    const im = new THREE.InstancedMesh(cardGeo, mat, list.length * TREE_CARD_SLOTS.length);
+    const dummy = new THREE.Object3D(), col = new THREE.Color(), eul = new THREE.Euler();
     let ci = 0;
-    list.forEach(tr => {
-      for (let k = 0; k < 2; k++) {
-        dummy.position.set(tr.x, 0, tr.z);
-        dummy.rotation.set(0, tr.rot + k * Math.PI / 2, 0);
-        dummy.scale.setScalar(tr.s);
+    TREE_CARD_SLOTS.forEach((slot, si) => {
+      list.forEach((tr, ti) => {
+        // 木ごとの決定的なばらつき（配置用の rnd 列とは別の種で振る）
+        let js = (ti + 1) * 7919 + si * 104729 + v * 31;
+        const jrnd = () => { js = (js * 1103515245 + 12345) & 0x7fffffff; return js / 0x7fffffff; };
+        const ca = Math.cos(tr.rot), sa = Math.sin(tr.rot);
+        const lx = slot.p[0] * (0.92 + jrnd() * 0.16), lz = slot.p[2] * (0.92 + jrnd() * 0.16);
+        dummy.position.set(tr.x + (lx * ca + lz * sa) * tr.s, slot.p[1] * tr.s * (0.95 + jrnd() * 0.1), tr.z + (-lx * sa + lz * ca) * tr.s);
+        eul.set(slot.pitch + (jrnd() - 0.5) * 0.15, tr.rot + slot.yaw + (jrnd() - 0.5) * 0.5, slot.roll + (jrnd() - 0.5) * 0.15);
+        dummy.rotation.copy(eul);
+        const cs = slot.s * tr.s * (0.92 + jrnd() * 0.16);
+        dummy.scale.set(cs, cs, 1);
         dummy.updateMatrix();
         im.setMatrixAt(ci, dummy.matrix);
         col.setHSL(0.23 + tr.tone * 0.05, 0.22, 0.86 + tr.tone2 * 0.1); // ほぼ白基調の微妙な色調差（黄緑寄り〜青緑寄り）
         im.setColorAt(ci, col);
         ci++;
-      }
+      });
     });
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     scene.add(im);
+    treeLeafMeshes.push({ im, trees: list.length, slots: TREE_CARD_SLOTS.length });
   });
+  applyTreeDensity();
 }
 /* ---------- 遠景の森林帯（フェーズ45） ----------
    外周の約235m外側に、写真風の森林シルエットを帯状テクスチャで一周
@@ -4856,6 +4908,7 @@ function setQualityMode(mode) {
   }
   const sel = $('setQuality');
   if (sel) sel.value = mode;
+  applyTreeDensity(); // フェーズ46: 「軽い」では樹冠カードの後半スロットを落とす
 }
 /* ---------- 動的解像度スケーリング（フェーズ30→45） ----------
    通常時は画質モードの上限解像度のまま。フレーム時間が持続的に重い時だけ
@@ -5475,6 +5528,16 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
       return { groups, top: top.slice(0, 15) };
     },
     qualityProbe: () => ({ mode: qualityMode, cfg: QUALITY_MODES[qualityMode], resFrozen, dustRateMul }),
+    groundProbe: () => ({ // フェーズ46検証用: 写真テクスチャの読込状態と地面マテリアルの実値
+      grassPhotoLoaded,
+      dirtMapSrc: dirtMatRef && dirtMatRef.map && dirtMatRef.map.image ? (dirtMatRef.map.image.currentSrc || '').split('/').pop() : null,
+      dirtHasNormal: !!(dirtMatRef && dirtMatRef.normalMap),
+      dirtColor: dirtMatRef ? '#' + dirtMatRef.color.getHexString() : null,
+      dirtRoughness: dirtMatRef ? dirtMatRef.roughness : null,
+    }),
+    treeProbe: () => ({ // フェーズ46検証用: 樹冠カードの表示数（「軽い」では count が絞られる）
+      meshes: treeLeafMeshes.map(t => ({ shown: t.im.count, max: t.slots * t.trees, trees: t.trees, slots: t.slots })),
+    }),
     flashProbe: () => ({ flashDone, photoActive, myFinish: finishTimes.has(myName) ? finishTimes.get(myName) : null, ftCount: finishTimes.size, racing }),
     perfCtl: (cmd) => {
       if (cmd === 'freeze') { resFrozen = true; return 'frozen'; }
