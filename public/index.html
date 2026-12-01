@@ -157,6 +157,11 @@
   .silkRow .s-btns { display:flex; gap:6px; flex:none; }
   .silkRow .s-btns button { padding:7px 10px; font-size:12.5px; }
   .silkRow.equipped { border-color:#f2c230; box-shadow:0 0 0 2px rgba(242,194,48,.35); }
+  /* ショップの折りたたみ（フェーズ49）: 見出しタップで開閉、初期は閉 */
+  .shopHead { display:flex; align-items:center; gap:8px; font-weight:800; cursor:pointer; user-select:none; -webkit-user-select:none; padding:2px 0; }
+  .shopHead .shopArrow { margin-left:auto; font-size:13px; opacity:.7; transition:transform .18s ease; }
+  .shopCard.open .shopHead .shopArrow { transform:rotate(90deg); }
+  .shopBody { margin-top:4px; }
   #raceWrap #countdown .cd-num { display:inline-block; animation:cdPop .45s ease-out; }
   #raceWrap #countdown .cd-go { color:var(--accent); font-size:min(27vw,132px); letter-spacing:.03em; }
   @keyframes cdPop { 0% { transform:scale(1.7); opacity:0; } 40% { opacity:1; } 100% { transform:scale(1); opacity:1; } }
@@ -519,11 +524,21 @@
     <button id="pkGacha" style="width:100%;margin-top:8px"></button>
     <div id="gachaResult" style="font-size:15px;font-weight:800;margin-top:8px"></div>
   </div>
-  <div class="card" id="silksCard">
-    <div style="font-weight:800">👕 勝負服カスタム</div>
-    <div style="font-size:12.5px;opacity:.85;margin-top:2px">自分の騎手の勝負服を買って着せ替えできます。「試着」で上のプレビュー（選んだ馬）に着せて確認できます。レースでは他のプレイヤーにもあなたの勝負服が見えます。</div>
-    <div id="silksList"></div>
-    <div id="silksMsg" style="font-size:13px;font-weight:700;margin-top:6px"></div>
+  <div class="card shopCard" id="silksCard">
+    <div class="shopHead" data-shop-toggle="silksCard">👕 勝負服カスタム<span class="shopArrow">▶</span></div>
+    <div class="shopBody hidden">
+      <div style="font-size:12.5px;opacity:.85;margin-top:2px">自分の騎手の勝負服を買って着せ替えできます。「試着」で上のプレビュー（選んだ馬）に着せて確認できます。レースでは他のプレイヤーにもあなたの勝負服が見えます。</div>
+      <div id="silksList"></div>
+      <div id="silksMsg" style="font-size:13px;font-weight:700;margin-top:6px"></div>
+    </div>
+  </div>
+  <div class="card shopCard" id="lookCard">
+    <div class="shopHead" data-shop-toggle="lookCard">🐴 馬の見た目<span class="shopArrow">▶</span></div>
+    <div class="shopBody hidden">
+      <div style="font-size:12.5px;opacity:.85;margin-top:2px">自分の馬の毛色・模様を買って着せ替えできます（自分が騎乗する馬だけに適用）。「試着」で上のプレビュー（選んだ馬）に着せて確認できます。レースでは他のプレイヤーにもあなたの馬の見た目が見えます。</div>
+      <div id="lookList"></div>
+      <div id="lookMsg" style="font-size:13px;font-weight:700;margin-top:6px"></div>
+    </div>
   </div>
   <div class="secTitle">🔍 絞り込み</div>
   <div class="filterAxis" id="pkAxis"></div>
@@ -718,7 +733,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase48';
+const CLIENT_BUILD = 'phase49';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -732,6 +747,7 @@ fetch('/health').then(r => r.json()).then(j => checkServerVersion(j.version)).ca
 let token = localStorage.getItem('km_token') || '';
 let profile = null, horses = [], ws = null, myName = '';
 let silksItems = []; // 勝負服カスタムの目録（フェーズ48: サーバーから配布）
+let lookItems = []; // 馬の見た目カスタムの目録（フェーズ49: サーバーから配布）
 let roomState = null;
 
 // レース状態
@@ -1076,7 +1092,7 @@ $('btnLogin').onclick = async () => {
   const r = await fetch('/api/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nickname, password }) });
   const j = await r.json();
   if (!r.ok) { $('loginErr').textContent = j.error || '失敗しました'; return; }
-  token = j.token; profile = j.profile; horses = j.horses; silksItems = j.silksItems || []; myName = nickname;
+  token = j.token; profile = j.profile; horses = j.horses; silksItems = j.silksItems || []; lookItems = j.lookItems || []; myName = nickname;
   localStorage.setItem('km_token', token);
   connectWs();
   showHome();
@@ -1139,7 +1155,7 @@ function connectWs() {
   ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token, roomCode: localStorage.getItem('km_room') || undefined }));
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
-    if (m.type === 'welcome') { profile = m.profile; horses = m.horses; silksItems = m.silksItems || []; refreshWallet(); checkServerVersion(m.version); }
+    if (m.type === 'welcome') { profile = m.profile; horses = m.horses; silksItems = m.silksItems || []; lookItems = m.lookItems || []; refreshWallet(); checkServerVersion(m.version); }
     else if (m.type === 'error') { $('homeErr').textContent = m.message; $('lobbyErr').textContent = m.message; const rbe = $('rbErr'); if (rbe) rbe.textContent = m.message; }
     else if (m.type === 'roomBetOk') { if (profile) profile.balance = m.balance; refreshWallet(); }
     else if (m.type === 'roomBetCanceled') { if (profile) profile.balance = m.balance; refreshWallet(); }
@@ -1303,6 +1319,7 @@ function renderPicker() {
     }
   }
   renderSilksPanel(); // 勝負服カスタム（フェーズ48）
+  renderLookPanel(); // 馬の見た目カスタム（フェーズ49）
   // フィルター
   $('pkAxis').innerHTML = FILTER_AXES.map(([k, nm]) =>
     `<button data-axis="${k}" class="${filterAxis === k ? 'sel' : ''}">${nm}</button>`).join('');
@@ -1468,6 +1485,240 @@ async function equipSilks(id, silent) {
   } catch (e) { $('silksMsg').textContent = '⚠️ ' + e.message; }
 }
 
+/* ---------- ショップの折りたたみ（フェーズ49） ----------
+   勝負服・見た目の両カード共通。見出しタップで開閉し、初期状態は閉。
+   開閉状態はカードごとに localStorage へ保存する。ピッカーのDOMは
+   スロット間を移動するため、ハンドラは document への委譲で付ける。 */
+document.addEventListener('click', e => {
+  const head = e.target.closest ? e.target.closest('[data-shop-toggle]') : null;
+  if (!head) return;
+  const card = $(head.dataset.shopToggle);
+  if (!card) return;
+  const open = card.classList.toggle('open');
+  const body = card.querySelector('.shopBody');
+  if (body) body.classList.toggle('hidden', !open);
+  try { localStorage.setItem('km_shop_open_' + card.id, open ? '1' : ''); } catch { }
+  sfx('click');
+});
+function restoreShopOpen() {
+  document.querySelectorAll('.shopCard').forEach(card => {
+    let open = false;
+    try { open = !!localStorage.getItem('km_shop_open_' + card.id); } catch { }
+    card.classList.toggle('open', open);
+    const body = card.querySelector('.shopBody');
+    if (body) body.classList.toggle('hidden', !open);
+  });
+}
+restoreShopOpen();
+
+/* ---------- 馬の見た目カスタム（フェーズ49） ----------
+   ショップで買った毛色・模様を自分の騎乗馬だけに着せる。購入・所持・
+   装着はサーバー保存（勝負服と同じ）。レースでは出走表に同梱され、
+   他のプレイヤーの画面でもその人の馬の見た目が見える。
+   模様の描画: 馬モデルのUVはタイル状に繰り返す特殊なレイアウトで
+   UV描き込みでは部位を狙えないため、Coat マテリアルへシェーダを注入し、
+   バインドポーズ座標（実測: 脚 y<-0.42／頭 z 0.67..1.0／胴 z -0.81..0.5）
+   から部位を判定して手続き的に描く。 */
+let pvTryLook; // プレビューの試着状態: undefined=装着中を表示 / null=元の見た目 / def=試着中
+function lookDefOfItemClient(it) { return it ? { coat: it.coat, mane: it.mane, pattern: it.pattern, patColor: it.patColor } : null; }
+function equippedLookDef() {
+  if (!profile || !profile.lookEquipped) return null;
+  return lookDefOfItemClient(lookItems.find(s => s.id === profile.lookEquipped));
+}
+function pvLookDef() { return pvTryLook !== undefined ? pvTryLook : equippedLookDef(); }
+
+const LOOK_PAT_KIND = { socks: 1, blaze: 2, star: 3, spots: 4, zebra: 5, stars: 6, hearts: 7 };
+const LOOK_GLSL = /* glsl */`
+vec3 lookHash33(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+float lookSpots(vec3 p) {
+  vec3 q = p * 2.8;
+  vec3 ip = floor(q);
+  float f1 = 8.0;
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) {
+    vec3 g = vec3(float(i), float(j), float(k));
+    vec3 r = g + lookHash33(ip + g) - fract(q);
+    float d = dot(r, r);
+    if (d < f1) f1 = d;
+  }
+  return 1.0 - smoothstep(0.30, 0.48, sqrt(f1));
+}
+float lookHeartDist(vec2 p) {
+  p.x = abs(p.x);
+  if (p.y + p.x > 1.0)
+    return sqrt(dot(p - vec2(0.25, 0.75), p - vec2(0.25, 0.75))) - sqrt(2.0) / 4.0;
+  float m = max(p.x + p.y, 0.0);
+  return sqrt(min(dot(p - vec2(0.0, 1.0), p - vec2(0.0, 1.0)),
+                  dot(p - 0.5 * m, p - 0.5 * m))) * sign(p.x - p.y);
+}
+float lookTiled(vec3 p, vec3 n, float kind) {
+  float side = smoothstep(0.35, 0.62, abs(n.x));
+  float region = smoothstep(-0.88, -0.78, p.z) * (1.0 - smoothstep(0.48, 0.58, p.z))
+               * smoothstep(-0.20, -0.12, p.y) * (1.0 - smoothstep(0.33, 0.40, p.y));
+  vec2 tuv = vec2(p.z, p.y) * 6.0;
+  tuv.x += mod(floor(tuv.y), 2.0) * 0.5;
+  vec2 q = fract(tuv) - 0.5;
+  float m;
+  if (kind < 6.5) {
+    // 星柄: 極座標の5角星
+    float a = atan(q.y, q.x);
+    float rr = length(q) / (0.72 + 0.30 * cos(a * 5.0 + 4.7124));
+    m = 1.0 - smoothstep(0.30, 0.44, rr);
+  } else {
+    // ハート柄
+    vec2 hp = (q + vec2(0.0, 0.40)) * 1.55;
+    m = 1.0 - smoothstep(0.0, 0.07, lookHeartDist(hp));
+  }
+  return m * side * region;
+}
+float lookPatternMask(vec3 p, vec3 n, float kind) {
+  if (kind < 1.5) {
+    // 白ソックス: 管の下半分（y<-0.42 は脚だけの領域）から下を白く
+    return 1.0 - smoothstep(-0.545, -0.485, p.y);
+  }
+  if (kind < 2.5) {
+    // 流星: 顔の前面中央を縦に走る白斑
+    float band = 1.0 - smoothstep(0.014, 0.034, abs(p.x));
+    float front = smoothstep(0.05, 0.40, n.z);
+    float zr = smoothstep(0.72, 0.80, p.z);
+    float yr = smoothstep(0.24, 0.32, p.y) * (1.0 - smoothstep(0.64, 0.71, p.y));
+    return band * front * zr * yr;
+  }
+  if (kind < 3.5) {
+    // 星: 額の前面に小さな白斑
+    float d = length(vec2(p.x, p.y - 0.60));
+    return (1.0 - smoothstep(0.030, 0.054, d)) * smoothstep(0.10, 0.45, n.z) * smoothstep(0.80, 0.87, p.z);
+  }
+  if (kind < 4.5) return lookSpots(p);
+  if (kind < 5.5) {
+    // シマウマ柄: 胴は縦縞（z方向）、脚は横縞（y方向）に切り替える
+    float legMix = 1.0 - smoothstep(-0.30, -0.08, p.y);
+    float c = mix(p.z * 46.0 + sin(p.y * 10.0) * 0.8, p.y * 40.0, legMix);
+    return smoothstep(-0.15, 0.25, sin(c));
+  }
+  return lookTiled(p, n, kind);
+}
+`;
+/* Coat マテリアルへ模様シェーダを注入する（makeModelHorse から呼ぶ）。
+   模様は diffuseColor の段階で毛色へ混ぜるため、既存のライティング・
+   フェーズ27の毛色レシピには影響しない。 */
+function applyLookPattern(mat, look) {
+  const kind = LOOK_PAT_KIND[look.pattern] || 0;
+  if (!kind) return;
+  const patColor = new THREE.Color(look.patColor != null ? look.patColor : 0xf5f2ea);
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPatColor = { value: patColor };
+    shader.uniforms.uPatKind = { value: kind };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vLookPos;\nvarying vec3 vLookNrm;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLookPos = position;\nvLookNrm = normal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vLookPos;\nvarying vec3 vLookNrm;\nuniform vec3 uPatColor;\nuniform float uPatKind;\n' + LOOK_GLSL)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, uPatColor, lookPatternMask(vLookPos, normalize(vLookNrm), uPatKind));');
+  };
+  mat.customProgramCacheKey = () => 'lookpat' + kind;
+}
+
+/* 見た目ショップの見本スウォッチ（2D: 毛色ベース＋模様の簡易描画）。
+   模様のみの商品は、選択中の馬の毛色を下地にして重なり方が分かるようにする */
+function drawLookSwatch(cv, it, baseCoatCss) {
+  const g = cv.getContext('2d'); if (!g) return;
+  const W = cv.width, H = cv.height;
+  g.fillStyle = it.coat != null ? hexCss(it.coat) : (baseCoatCss || '#6e4520');
+  g.fillRect(0, 0, W, H);
+  if (it.mane != null) { g.fillStyle = hexCss(it.mane); g.fillRect(0, 0, W, 7); }
+  const pc = it.patColor != null ? hexCss(it.patColor) : '#f5f2ea';
+  g.fillStyle = pc;
+  switch (it.pattern) {
+    case 'socks': g.fillRect(6, H - 11, 9, 11); g.fillRect(W - 15, H - 11, 9, 11); break;
+    case 'blaze': g.fillRect(W / 2 - 3, 2, 6, H - 6); break;
+    case 'star': g.beginPath(); g.arc(W / 2, 11, 5, 0, Math.PI * 2); g.fill(); break;
+    case 'spots':
+      g.beginPath(); g.ellipse(14, 13, 9, 6, 0.4, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(38, 27, 11, 7, -0.3, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(24, 33, 6, 4, 0, 0, Math.PI * 2); g.fill(); break;
+    case 'zebra': g.fillStyle = pc; for (let x = -H; x < W; x += 9) { g.beginPath(); g.moveTo(x, H); g.lineTo(x + 5, H); g.lineTo(x + 5 + H, 0); g.lineTo(x + H, 0); g.closePath(); g.fill(); } break;
+    case 'stars':
+      for (const [sx, sy] of [[11, 11], [27, 24], [43, 10], [19, 33], [46, 31]]) {
+        g.beginPath();
+        for (let k = 0; k < 10; k++) { const r = k % 2 === 0 ? 4.6 : 1.9; const a = -Math.PI / 2 + k * Math.PI / 5; const px = sx + r * Math.cos(a), py = sy + r * Math.sin(a); if (k === 0) g.moveTo(px, py); else g.lineTo(px, py); }
+        g.closePath(); g.fill();
+      } break;
+    case 'hearts':
+      for (const [hx, hy] of [[13, 13], [30, 26], [44, 12]]) {
+        g.beginPath();
+        g.moveTo(hx, hy + 4.5);
+        g.bezierCurveTo(hx - 6, hy - 2, hx - 2.4, hy - 6.5, hx, hy - 2.6);
+        g.bezierCurveTo(hx + 2.4, hy - 6.5, hx + 6, hy - 2, hx, hy + 4.5);
+        g.fill();
+      } break;
+    default: break;
+  }
+  g.strokeStyle = 'rgba(255,255,255,.65)'; g.lineWidth = 1.5; g.strokeRect(0, 0, W, H);
+}
+function renderLookPanel() {
+  const list = $('lookList'); if (!list || !profile) return;
+  const owned = profile.lookOwned || [];
+  const equipped = profile.lookEquipped || null;
+  const bal = profile.balance || 0;
+  const rowDefault = `<div class="silkRow ${equipped ? '' : 'equipped'}">
+      <canvas width="54" height="40" data-look-swatch-default="1"></canvas>
+      <span class="s-main"><span class="s-name">元の見た目（馬ごと）</span><br><span class="s-sub">その馬本来の毛色・模様に戻します</span></span>
+      <span class="s-btns"><button data-look-try="default">試着</button>${equipped ? '<button data-look-equip="default">着用する</button>' : '<span class="s-sub">🐴 着用中</span>'}</span>
+    </div>`;
+  list.innerHTML = rowDefault + lookItems.map(it => {
+    const has = owned.includes(it.id);
+    const isEq = equipped === it.id;
+    const btns = `<button data-look-try="${it.id}">試着</button>` + (has
+      ? (isEq ? '<span class="s-sub">🐴 着用中</span>' : `<button data-look-equip="${it.id}">着用する</button>`)
+      : `<button data-look-buy="${it.id}" ${bal < it.price ? 'disabled' : ''}>買う ${fmtG(it.price)}G</button>`);
+    return `<div class="silkRow ${isEq ? 'equipped' : ''}">
+      <canvas width="54" height="40" data-look-swatch="${it.id}"></canvas>
+      <span class="s-main"><span class="s-name">${it.name}</span><br><span class="s-sub">${has ? '✓ 購入済み' : fmtG(it.price) + 'G'}</span></span>
+      <span class="s-btns">${btns}</span>
+    </div>`;
+  }).join('');
+  const selDef = silksOf(selectedHorseId);
+  const baseCss = '#' + selDef.coat.toString(16).padStart(6, '0');
+  list.querySelectorAll('canvas[data-look-swatch]').forEach(cv => {
+    const it = lookItems.find(s => s.id === cv.dataset.lookSwatch);
+    if (it) drawLookSwatch(cv, it, baseCss);
+  });
+  const dcv = list.querySelector('canvas[data-look-swatch-default]');
+  if (dcv) drawLookSwatch(dcv, { coat: selDef.coat, mane: selDef.mane, pattern: null, patColor: null }, baseCss);
+  list.querySelectorAll('[data-look-try]').forEach(b => b.onclick = () => {
+    const id = b.dataset.lookTry;
+    pvTryLook = id === 'default' ? null : lookDefOfItemClient(lookItems.find(s => s.id === id));
+    const nm = id === 'default' ? '元の見た目' : ((lookItems.find(s => s.id === id) || {}).name || '');
+    $('lookMsg').textContent = `👀 「${nm}」を試着中（プレビューで確認してね）`;
+    updatePreviewHorse();
+    sfx('click');
+  });
+  list.querySelectorAll('[data-look-buy]').forEach(b => b.onclick = () => buyLook(b.dataset.lookBuy));
+  list.querySelectorAll('[data-look-equip]').forEach(b => b.onclick = () => equipLook(b.dataset.lookEquip === 'default' ? null : b.dataset.lookEquip));
+}
+async function buyLook(id) {
+  const it = lookItems.find(s => s.id === id); if (!it) return;
+  try {
+    const j = await apiPost('/api/look/buy', { id });
+    profile = j.profile; refreshWallet();
+    $('lookMsg').textContent = `🎉 「${it.name}」を買いました！そのまま着用します`;
+    await equipLook(id, true);
+  } catch (e) { $('lookMsg').textContent = '⚠️ ' + e.message; }
+}
+async function equipLook(id, silent) {
+  try {
+    const j = await apiPost('/api/look/equip', { id });
+    profile = j.profile; refreshWallet();
+    pvTryLook = undefined;
+    if (!silent) $('lookMsg').textContent = id ? '🐴 馬の見た目を変えました' : '🐴 元の見た目に戻しました';
+    renderLookPanel(); updatePreviewHorse();
+  } catch (e) { $('lookMsg').textContent = '⚠️ ' + e.message; }
+}
+
 /* ---------- プレビュー（小さな3Dビューア、選択馬が騎手つきで回転） ---------- */
 let pvRenderer = null, pvScene = null, pvCamera = null, pvGroup = null, pvMesh = null, pvLast = 0;
 let pvGroundTex = null, pvPhase = 0; // フェーズ30: 地面スクロールと歩様位相
@@ -1505,7 +1756,7 @@ function updatePreviewHorse() {
     if (!horseTemplate || !pvGroup) return;
     if (pvMesh) { pvGroup.remove(pvMesh); }
     const def = horses.find(h => h.id === selectedHorseId);
-    pvMesh = makeModelHorse(selectedHorseId, (def && def.num) || 1, pvSilksDef());
+    pvMesh = makeModelHorse(selectedHorseId, (def && def.num) || 1, pvSilksDef(), pvLookDef());
     pvGroup.add(pvMesh);
     setHorseAnim(pvMesh, 'Gallop', 0.25); // フェーズ30: 立ち姿ではなくギャロップで表示
   });
@@ -2323,15 +2574,21 @@ function silksTextureFor(def) {
    座標系の違い: 1人用は bodyG 内で馬が -z 向き、マルチ版は +z 向き。
    そのため固定オフセットの z 符号だけを反転し、ボーンローカルの値
    （HEAD_LOCAL、RIDER_POSE、ヘルメット位置）はそのまま使う。 */
-function makeModelHorse(horseId, num, silksOverride) {
+function makeModelHorse(horseId, num, silksOverride, lookOverride) {
   const baseSilks = silksOf(horseId);
   /* 勝負服カスタム（フェーズ48）: 装着中のデザインがあれば、勝負服の
      色・柄（jock/helm/pat/acc/slv）だけを差し替える。毛色・たてがみは
      馬ごとのまま。生成テクスチャも一人称の腕メッシュ（マテリアル複製）
      もこの def を使うため、腕の色も自動で追随する。 */
-  const def = silksOverride
+  const defSilks = silksOverride
     ? { ...baseSilks, jock: silksOverride.jock, helm: silksOverride.helm, pat: silksOverride.pat || 'plain', acc: silksOverride.acc ?? silksOverride.helm, slv: silksOverride.slv ?? silksOverride.helm }
     : baseSilks;
+  /* 馬の見た目カスタム（フェーズ49）: 装着中の見た目があれば、毛色・
+     たてがみ色を差し替える（null の要素は馬ごとのまま）。模様は下の
+     Coat マテリアルへのシェーダ注入（applyLookPattern）で重ねる。 */
+  const def = lookOverride
+    ? { ...defSilks, coat: lookOverride.coat != null ? lookOverride.coat : defSilks.coat, mane: lookOverride.mane != null ? lookOverride.mane : defSilks.mane }
+    : defSilks;
   const root = new THREE.Group();
   const bodyG = new THREE.Group(); root.add(bodyG);
   // --- 馬: 彫刻スキンドモデル。毛色は1人用のレシピ（頂点色の平均で割る）で着色
@@ -2354,8 +2611,14 @@ function makeModelHorse(horseId, num, silksOverride) {
       // 白馬の脚だけ黒く見えるため、目標色の明るさに応じて emissive で
       // 持ち上げ、暗点のコントラストを圧縮する（暗い毛色では無効）。
       const lumT = 0.2126 * tint.r + 0.7152 * tint.g + 0.0722 * tint.b;
-      const lift = clamp((lumT - 0.30) * 0.45, 0, 0.22);
+      /* 見た目ショップの毛色（フェーズ49）はピンク等の高彩度色でも脚・鼻先の
+         暗点が色味ごと残って紫等に寄るため、ショップ毛色のときだけ暗点の
+         持ち上げを強める（馬本来の毛色では従来どおり）。 */
+      const shopCoat = !!(lookOverride && lookOverride.coat != null);
+      const lift = shopCoat ? clamp((lumT - 0.28) * 0.65, 0, 0.34) : clamp((lumT - 0.30) * 0.45, 0, 0.22);
       if (lift > 0) o.material.emissive.setRGB(tint.r * lift, tint.g * lift, tint.b * lift);
+      // 馬の見た目カスタム（フェーズ49）: 模様はバインドポーズ座標から描く
+      if (lookOverride && lookOverride.pattern) applyLookPattern(o.material, lookOverride);
     } else if (o.material.name === 'Hair') {
       // たてがみ/尾も同様: テクスチャ平均 0.83 × 頂点色平均 (0.012, 0.008,
       // 0.006) が実効ベース。旧除数 0.315 では全頭ほぼ黒になっていた。
@@ -3643,7 +3906,7 @@ function setupField(field) {
     });
     let mesh;
     const defNum = (horses.find(h => h.id === f.horseId) || {}).num || (i + 1);
-    if (horseTemplate) mesh = makeModelHorse(f.horseId, defNum, f.npc ? null : f.silks); // 勝負服カスタム（フェーズ48: 人間の騎手だけ本人の装着分）
+    if (horseTemplate) mesh = makeModelHorse(f.horseId, defNum, f.npc ? null : f.silks, f.npc ? null : f.look); // 勝負服・見た目カスタム（フェーズ48/49: 人間の騎手だけ本人の装着分）
     else { mesh = makeHorseMesh(0x8a5a2b); mesh.userData.fallback = true; }
     scene.add(mesh);
     horseMeshes.set(f.nickname, mesh);
@@ -6724,7 +6987,7 @@ $('btnAgain').onclick = () => {
   const r = await fetch('/api/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
   if (!r.ok) { localStorage.removeItem('km_token'); return; }
   const j = await r.json();
-  profile = j.profile; horses = j.horses; silksItems = j.silksItems || []; myName = profile.nickname;
+  profile = j.profile; horses = j.horses; silksItems = j.silksItems || []; lookItems = j.lookItems || []; myName = profile.nickname;
   connectWs();
   showHome();
 })();
