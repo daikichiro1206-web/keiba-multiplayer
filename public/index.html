@@ -664,6 +664,12 @@
     <label><input type="checkbox" id="setMute" style="width:auto"> ミュート（音を出さない）</label>
     <label><input type="checkbox" id="setGuide" style="width:auto"> ガイド表示（レース中の勝ち方ヒント）</label>
     <label><input type="checkbox" id="setShake" style="width:auto"> カメラの揺れ（疾走感の微振動・風のブレ）</label>
+    <label>画質（FPSが低いときは「軽い」がおすすめ）</label>
+    <select id="setQuality" style="width:100%">
+      <option value="high">きれい（高画質）</option>
+      <option value="standard">標準</option>
+      <option value="light">軽い（FPS優先）</option>
+    </select>
     <label>アカウント</label>
     <button id="btnLogout" class="sub" style="width:100%">ログアウト</button>
     <p style="font-size:12px;opacity:.75">馬モデル: "Bay Horse" by vinish.dev, CC BY 4.0（改変あり）</p>
@@ -694,7 +700,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase44';
+const CLIENT_BUILD = 'phase45';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -1032,7 +1038,7 @@ function crowdTick() {
 document.addEventListener('click', e => { if (e.target.closest('button')) sfx('click'); });
 function refreshSoundBtn() { $('btnSound').textContent = sndMute ? '🔇' : '🔊'; }
 $('btnSound').onclick = () => { sndMute = !sndMute; localStorage.setItem('km_mute', sndMute ? '1' : '0'); applyVol(); refreshSoundBtn(); };
-$('btnSettings').onclick = () => { $('setVolume').value = Math.round(sndVol * 100); $('setMute').checked = sndMute; $('setGuide').checked = guideOn; $('setShake').checked = camShakeOn; $('settingsModal').classList.remove('hidden'); };
+$('btnSettings').onclick = () => { $('setVolume').value = Math.round(sndVol * 100); $('setMute').checked = sndMute; $('setGuide').checked = guideOn; $('setShake').checked = camShakeOn; $('setQuality').value = qualityMode; $('settingsModal').classList.remove('hidden'); };
 $('btnCloseSettings').onclick = () => $('settingsModal').classList.add('hidden');
 $('setVolume').oninput = () => { sndVol = Number($('setVolume').value) / 100; localStorage.setItem('km_vol', $('setVolume').value); applyVol(); };
 $('setMute').onchange = () => { sndMute = $('setMute').checked; localStorage.setItem('km_mute', sndMute ? '1' : '0'); applyVol(); refreshSoundBtn(); };
@@ -1040,6 +1046,7 @@ $('setGuide').onchange = () => { guideOn = $('setGuide').checked; localStorage.s
 /* カメラの揺れ（フェーズ44）: 一人称の疾走感を出す微振動。酔い配慮で既定ON・設定でOFF可 */
 let camShakeOn = localStorage.getItem('km_shake') !== '0';
 $('setShake').onchange = () => { camShakeOn = $('setShake').checked; localStorage.setItem('km_shake', camShakeOn ? '1' : '0'); };
+$('setQuality').onchange = () => { setQualityMode($('setQuality').value); sfx('click'); };
 $('btnLogout').onclick = () => { localStorage.removeItem('km_token'); localStorage.removeItem('km_room'); location.reload(); };
 refreshSoundBtn();
 
@@ -3092,10 +3099,10 @@ function initThree() {
   scene.fog = new THREE.Fog(0xe7dcc8, 240, 1150); // フェーズ29: 地平線の柔らかいオレンジに馴染む暖色寄りの霞に変更（範囲は従来どおり）
   camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.08, 3200);
   renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
+  renderer.setPixelRatio(basePixelRatio()); // フェーズ45: 画質モードの上限（標準/きれい=1.75、軽い=1.0）
   renderer.setSize(innerWidth, innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = QUALITY_MODES[qualityMode].shadowSoft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.09; // フェーズ22: 「黒っぽく濃い・硬い」との再評価を受け、影側を持ち上げて柔らかくする方向で再調整（下記の光も連動。白飛びを避けるため小幅）。フェーズ44: 光と影の濃淡を少しだけ深めるため 1.08→1.09＋下記の光の再配分
   $('raceWrap').appendChild(renderer.domElement);
@@ -3145,7 +3152,7 @@ function initThree() {
   scene.add(new THREE.HemisphereLight(0xc4d6e2, 0x4c5540, 0.63)); // 色は1人用と同値。フェーズ22: 強さ 0.52→0.68 で影側（馬の腹・地面の影）を持ち上げ黒つぶれを減らす。フェーズ44: 0.63 に下げて影の芯を残す
   sunLight = new THREE.DirectionalLight(0xffd9a3, 2.42); // フェーズ29: 色を 0xffe9c2→0xffd9a3 と暖色寄りに（夕方の日光）。フェーズ44: 2.30→2.42 で直射を少し強め、光と影の濃淡を深める（全体の明るさは露出 1.09 で維持）
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(QUALITY_MODES[qualityMode].shadowSize, QUALITY_MODES[qualityMode].shadowSize); // フェーズ45: 軽いモードは1024
   sunLight.shadow.camera.left = -42; sunLight.shadow.camera.right = 42;
   sunLight.shadow.camera.top = 42; sunLight.shadow.camera.bottom = -42;
   sunLight.shadow.camera.near = 20; sunLight.shadow.camera.far = 340;
@@ -3197,6 +3204,7 @@ function initThree() {
   const gs = buildGrandstand(); gs.position.z = FINISH_Z + 40; scene.add(gs);
   buildVenueDressing();
   buildTreeLine();
+  buildFarBand(); // フェーズ45: 遠景の森林帯で地平線を隠す
   buildGate();
   addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 }
@@ -3479,7 +3487,8 @@ function setupField(field) {
   if (me) { myLat = laneToLat(me.lane); targetLat = myLat; }
   setPace('nari', true);
   updateWhipLabel();
-  $('goalFlash').classList.remove('show');
+  $('goalFlash').classList.remove('on');
+  if (goalFlashTimer) { clearTimeout(goalFlashTimer); goalFlashTimer = 0; }
   $('commentary').style.display = 'none';
   // ガイド（フェーズ23）: レースごとに状態をリセットし、出走前に脚質の作戦を1つ出す
   guideReset();
@@ -3576,26 +3585,79 @@ function makeBoardMesh(text, bg, fg, wide) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.7), new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide }));
 }
-/* ---------- 外周の樹木ライン（フェーズ17） ----------
-   コース外側の全周（スタンド裏を除く）に、実在の競馬場の外周樹林帯の
-   ように木を並べ、平坦な芝が空に落ちる「地平線の帯」を消す。内馬場には
-   入れない（従来方針どおり）。幹・樹冠とも InstancedMesh で描画回数を
-   抑え、樹冠は頂点をノイズ変形させた低ポリゴン＋フラットシェーディング
-   ＋1本ごとの色・大きさ・傾きのばらつきで、単純図形の繰り返しに見え
-   ないようにする。配置は決定的（毎回同じ）で、密度にも緩やかなムラを
-   つけてベタな一様林を避ける。 */
+/* ---------- 外周の樹木ライン＋遠景帯（フェーズ17→45で作り替え） ----------
+   フェーズ17の低ポリ樹冠（二十面体＋フラットシェーディング）は「プラス
+   チックのおもちゃみたい」「葉っぱの形がおもちゃっぽい」との指摘を受け、
+   フェーズ45で方式を変更した:
+   - 近〜中距離の木: 葉の斑点を描き込んだ写真風テクスチャの十字ビルボード
+     （交差2平面）を InstancedMesh で配置。幹もテクスチャに描き込む。
+     色は彩度を落とした緑の濃淡（黄緑〜深緑）で、素材は完全マット
+     （roughness 1・metalness 0）。1本ごとに色調を少しずつ変える。
+   - 地平線対策: 外周のさらに外側（約235m）に写真風の森林シルエット帯
+     （帯状テクスチャ＋既存フォグの霞）を一周させ、地平線の帯を消す。
+   配置ルールは従来どおり（場内には入れない・スタンド裏は空ける・決定的
+   配置）。描画は InstancedMesh×3バリアント＋帯1枚でコール増は最小限、
+   三角形数は旧方式（幹＋樹冠 約5万）より大幅に少ない。 */
+function makeTreeTexture(variant) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 640;
+  const g = c.getContext('2d');
+  let seed = 9100 + variant * 977;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const cx = 256 + (rnd() - 0.5) * 36;
+  // 樹冠クラスター（塊の骨格。バリアントごとに配置が変わる）
+  const clusters = [
+    { x: cx, y: 218, r: 150 }, { x: cx - 108, y: 288, r: 92 }, { x: cx + 110, y: 280, r: 96 },
+    { x: cx - 54, y: 138, r: 98 }, { x: cx + 66, y: 130, r: 90 }, { x: cx + 2, y: 332, r: 106 },
+  ].map(cl => ({ x: cl.x + (rnd() - 0.5) * 26, y: cl.y + (rnd() - 0.5) * 22, r: cl.r * (0.9 + rnd() * 0.2) }));
+  // 幹と主枝（樹冠の下に隠れる部分も含めて描く）
+  g.strokeStyle = '#46351f'; g.lineCap = 'round';
+  g.lineWidth = 18; g.beginPath(); g.moveTo(cx - 5, 644); g.quadraticCurveTo(cx + 9, 500, cx, 330); g.stroke();
+  g.lineWidth = 8;
+  for (const cl of clusters.slice(0, 5)) { g.beginPath(); g.moveTo(cx, 345); g.quadraticCurveTo((cx + cl.x) / 2, (345 + cl.y) / 2 + 18, cl.x, cl.y + cl.r * 0.35); g.stroke(); }
+  g.lineWidth = 11; g.beginPath(); g.moveTo(cx - 5, 644); g.lineTo(cx - 26, 612); g.moveTo(cx - 5, 644); g.lineTo(cx + 18, 614); g.stroke(); // 根張り
+  // 1) シルエット: クラスターを暗い渋緑で塗り、一体の塊にする
+  for (const cl of clusters) { g.fillStyle = 'hsl(97, 23%, 18%)'; g.beginPath(); g.arc(cl.x, cl.y, cl.r, 0, 7); g.fill(); }
+  // 2) 葉の斑点: 小さな楕円を大量に打ち、葉の集まりの質感を作る
+  const speckle = (n, pick, cols, rMin, rMax) => {
+    for (let i = 0; i < n; i++) {
+      const cl = pick(); if (!cl) continue;
+      const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * cl.r * 0.98;
+      const x = cl.x + Math.cos(a) * d, y = cl.y + Math.sin(a) * d * 0.94;
+      g.fillStyle = cols[(rnd() * cols.length) | 0];
+      g.beginPath(); g.ellipse(x, y, rMin + rnd() * (rMax - rMin), (rMin + rnd() * (rMax - rMin)) * 0.55, rnd() * 3.2, 0, 7); g.fill();
+    }
+  };
+  const anyCl = () => clusters[(rnd() * clusters.length) | 0];
+  const topCl = () => clusters[3 + ((rnd() * 2) | 0)] || clusters[0];
+  const lowCl = () => (rnd() < 0.6 ? clusters[5] : clusters[(rnd() * clusters.length) | 0]);
+  speckle(2300, anyCl, ['hsl(88, 30%, 26%)', 'hsl(96, 32%, 29%)', 'hsl(104, 28%, 24%)', 'hsl(80, 27%, 31%)', 'hsl(110, 25%, 27%)'], 2.2, 5.6); // 中間調
+  speckle(950, lowCl, ['hsl(104, 26%, 13%)', 'hsl(112, 24%, 15%)', 'hsl(96, 22%, 16%)'], 2.4, 6.0); // 影（下部に多め）
+  speckle(700, topCl, ['hsl(72, 38%, 43%)', 'hsl(78, 36%, 47%)', 'hsl(84, 33%, 40%)'], 1.8, 4.4); // 日向（上部・黄緑）
+  // 3) 輪郭の葉: クラスターの縁に沿って打ち、ギザギザした葉縁にする
+  for (const cl of clusters) {
+    const n = Math.round(cl.r * 0.55);
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * Math.PI * 2, d = cl.r * (0.92 + rnd() * 0.14);
+      const x = cl.x + Math.cos(a) * d, y = cl.y + Math.sin(a) * d * 0.94;
+      g.fillStyle = rnd() < 0.5 ? 'hsl(94, 28%, 22%)' : 'hsl(84, 30%, 33%)';
+      g.beginPath(); g.ellipse(x, y, 2 + rnd() * 3.4, 1.4 + rnd() * 2, rnd() * 3.2, 0, 7); g.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  return tex;
+}
 function buildTreeLine() {
   let seed = 20261127;
   const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-  const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; };
   const trees = [];
   const rows = [
     { off0: 30, off1: 46, keep: 0.95, s0: 0.85, s1: 1.3 },   // 前列: ラチの少し外
     { off0: 54, off1: 80, keep: 0.8, s0: 0.95, s1: 1.5 },    // 中列
-    { off0: 94, off1: 138, keep: 0.5, s0: 1.1, s1: 1.75 },   // 後列: 霞の中の稜線用
+    { off0: 94, off1: 138, keep: 0.5, s0: 1.1, s1: 1.75 },   // 後列
   ];
   for (const row of rows) {
-    for (let s = 0; s < TRACK_LEN; s += 7.2) { // フェーズ31: 弧長ベース（旧: 楕円角度 0.0225rad 刻み ≒ 同密度）
+    for (let s = 0; s < TRACK_LEN; s += 7.2) { // フェーズ31: 弧長ベース
       const dsFin = Math.abs(s - FINISH_S);                     // フェーズ33: 決勝線が s=FINISH_S へ移動
       if (Math.min(dsFin, TRACK_LEN - dsFin) < 150) continue;     // メインスタンド裏（決勝線付近）は空ける
       if (Math.abs(s - (ST_L + ST_ARC + ST_HL)) < 140) continue; // 向正面スタンド裏も空ける
@@ -3607,61 +3669,103 @@ function buildTreeLine() {
       trees.push({
         x: p.x, z: p.z,
         s: row.s0 + rnd() * (row.s1 - row.s0),
-        rot: rnd() * Math.PI * 2, tilt: (rnd() - 0.5) * 0.05,
+        rot: rnd() * Math.PI * 2,
         tone: rnd(), tone2: rnd(),
       });
     }
   }
-  // 幹: 先細りの円柱（原点は地面）
-  const trunkGeo = new THREE.CylinderGeometry(0.13, 0.27, 4.4, 6);
-  trunkGeo.translate(0, 2.2, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x59452f, roughness: 1 });
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length);
-  // 樹冠: 二十面体の頂点を位置ハッシュで変形させた有機的な塊（縦に少し潰す）
-  const canGeo = new THREE.IcosahedronGeometry(1, 1);
-  {
-    const pos = canGeo.attributes.position, v = new THREE.Vector3();
-    const hash3 = (x, y, z) => { const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453; return s - Math.floor(s); };
-    for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos, i);
-      const d = 1 + (hash3(v.x * 3.1, v.y * 3.1, v.z * 3.1) - 0.5) * 0.52;
-      v.multiplyScalar(d); v.y *= 0.82;
-      pos.setXYZ(i, v.x, v.y, v.z);
-    }
-    canGeo.computeVertexNormals();
-  }
-  const canMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
-  const blobsPer = tr => tr.tone > 0.55 ? 3 : 2;
-  const canopies = new THREE.InstancedMesh(canGeo, canMat, trees.reduce((a, tr) => a + blobsPer(tr), 0));
-  const dummy = new THREE.Object3D(), col = new THREE.Color();
-  let ci = 0;
-  trees.forEach((tr, i) => {
-    dummy.position.set(tr.x, 0, tr.z);
-    dummy.rotation.set(tr.tilt, tr.rot, tr.tilt * 0.7);
-    dummy.scale.setScalar(tr.s);
-    dummy.updateMatrix();
-    trunks.setMatrixAt(i, dummy.matrix);
-    const blobs = [
-      { dx: 0, dy: 5.9, dz: 0, r: 3.5 },
-      { dx: 1.7, dy: 4.9, dz: 0.7, r: 2.4 },
-      { dx: -1.5, dy: 5.2, dz: -0.6, r: 2.1 },
-    ];
-    for (let b = 0; b < blobsPer(tr); b++) {
-      const bl = blobs[b], cr = Math.cos(tr.rot), sr = Math.sin(tr.rot);
-      dummy.position.set(tr.x + (bl.dx * cr - bl.dz * sr) * tr.s, bl.dy * tr.s, tr.z + (bl.dx * sr + bl.dz * cr) * tr.s);
-      dummy.rotation.set(0, tr.rot + b * 2.1, 0);
-      dummy.scale.set(bl.r * tr.s, bl.r * tr.s * 0.88, bl.r * tr.s);
-      dummy.updateMatrix();
-      canopies.setMatrixAt(ci, dummy.matrix);
-      col.setHSL(0.295 + tr.tone * 0.045, 0.36 + tr.tone2 * 0.14, 0.235 + tr.tone2 * 0.085 + b * 0.012);
-      canopies.setColorAt(ci, col);
-      ci++;
-    }
+  // 十字ビルボード（交差2平面）×3バリアント。幹・葉ともテクスチャ内。
+  const geo = new THREE.PlaneGeometry(11, 13);
+  geo.translate(0, 6.5, 0);
+  const byVariant = [[], [], []];
+  trees.forEach((tr, i) => byVariant[i % 3].push(tr));
+  byVariant.forEach((list, v) => {
+    if (!list.length) return;
+    const mat = new THREE.MeshStandardMaterial({ map: makeTreeTexture(v), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1, metalness: 0 });
+    const im = new THREE.InstancedMesh(geo, mat, list.length * 2);
+    const dummy = new THREE.Object3D(), col = new THREE.Color();
+    let ci = 0;
+    list.forEach(tr => {
+      for (let k = 0; k < 2; k++) {
+        dummy.position.set(tr.x, 0, tr.z);
+        dummy.rotation.set(0, tr.rot + k * Math.PI / 2, 0);
+        dummy.scale.setScalar(tr.s);
+        dummy.updateMatrix();
+        im.setMatrixAt(ci, dummy.matrix);
+        col.setHSL(0.23 + tr.tone * 0.05, 0.22, 0.86 + tr.tone2 * 0.1); // ほぼ白基調の微妙な色調差（黄緑寄り〜青緑寄り）
+        im.setColorAt(ci, col);
+        ci++;
+      }
+    });
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    scene.add(im);
   });
-  trunks.instanceMatrix.needsUpdate = true;
-  canopies.instanceMatrix.needsUpdate = true;
-  if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
-  scene.add(trunks); scene.add(canopies);
+}
+/* ---------- 遠景の森林帯（フェーズ45） ----------
+   外周の約235m外側に、写真風の森林シルエットを帯状テクスチャで一周
+   させる。3層の稜線（遠い層ほど霞んだ色）＋稜線沿いの葉の斑点で、
+   「地平線がそのまま見えて寂しい」を消す。帯は1メッシュ・テクスチャは
+   横方向に整数周期のノイズで継ぎ目なし。既存フォグ（240〜1150m）が
+   さらに霞を与える。 */
+function makeForestBandTexture() {
+  const W = 2048, H = 256;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  let seed = 4245;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const ridge = (base, amp, p1, p2, p3) => x => base
+    + amp * 0.55 * Math.sin(2 * Math.PI * 3 * x / W + p1)
+    + amp * 0.30 * Math.sin(2 * Math.PI * 7 * x / W + p2)
+    + amp * 0.18 * Math.sin(2 * Math.PI * 13 * x / W + p3);
+  const layers = [
+    { base: 92, amp: 20, top: '#8b9a7d', bottom: '#7d8d71', spk: ['#96a789', '#74866a', '#a3b193'], n: 1100, sMax: 3.0 },
+    { base: 146, amp: 26, top: '#647758', bottom: '#55684b', spk: ['#71855f', '#4d5f42', '#82936c'], n: 1500, sMax: 3.6 },
+    { base: 196, amp: 20, top: '#465c39', bottom: '#31412a', spk: ['#546c44', '#3a4f30', '#617850', '#6d8152'], n: 2100, sMax: 4.4 },
+  ];
+  for (const L of layers) {
+    const ry = ridge(L.base, L.amp, rnd() * 6.28, rnd() * 6.28, rnd() * 6.28);
+    const grad = g.createLinearGradient(0, L.base - L.amp, 0, H);
+    grad.addColorStop(0, L.top); grad.addColorStop(1, L.bottom);
+    g.fillStyle = grad;
+    g.beginPath(); g.moveTo(0, H);
+    for (let x = 0; x <= W; x += 8) g.lineTo(x, ry(x));
+    g.lineTo(W, H); g.closePath(); g.fill();
+    // 稜線沿いの葉の斑点（葉塊のギザギザと色ムラ）
+    for (let i = 0; i < L.n; i++) {
+      const x = rnd() * W, y = ry(x) - 2 + rnd() * rnd() * 34;
+      g.fillStyle = L.spk[(rnd() * L.spk.length) | 0];
+      g.globalAlpha = 0.5 + rnd() * 0.5;
+      g.beginPath(); g.ellipse(x, y, 1.2 + rnd() * L.sMax, 0.9 + rnd() * L.sMax * 0.6, rnd() * 3.2, 0, 7); g.fill();
+    }
+    g.globalAlpha = 1;
+    L.ry = ry;
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  return tex;
+}
+function buildFarBand() {
+  const OFF = 235, STEP = 25;
+  const tex = makeForestBandTexture();
+  const posArr = [], uvArr = [], idxArr = [];
+  const n = Math.ceil(TRACK_LEN / STEP);
+  for (let i = 0; i <= n; i++) {
+    const s = (i * STEP) % TRACK_LEN;
+    const p = coursePoint(s, OFF);
+    const h = 30 * (0.8 + 0.16 * Math.sin(s * 0.011 + 1.3) + 0.10 * Math.sin(s * 0.023 + 0.5)); // 頂部は約19〜38mで緩く変化
+    posArr.push(p.x, -2, p.z, p.x, h, p.z);
+    uvArr.push(s / 330, 0, s / 330, 1);
+    if (i < n) { const a = i * 2; idxArr.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+  geo.setIndex(idxArr);
+  const mat = new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.38, side: THREE.DoubleSide, fog: true });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
 }
 
 /* ---------- スタートゲート（1人用 buildStartGate / ゲートタイミングを移植） ---------- */
@@ -3984,22 +4088,32 @@ function flashCheck(targetNick, label) {
       photoActive = true; photoShownAt = performance.now();
       $('photoUI').style.display = 'flex';
     }
-    return;
+    if (pending) return; // 写真窓（0.17秒）内に入りうるライバルがまだゴールしていない
+    if (performance.now() - photoShownAt < 1300) return; // 判定中は最低1.3秒見せる
+    /* フェーズ45で修正: 接戦（photoClose）でも、全員がゴール済みなら
+       1.3秒の判定表示のあと着順フラッシュへ進む（1人用 flashCheck と同じ
+       フォールスルー）。移植時はここで無条件に return していたため、
+       0.17秒差以内の接戦ゴールではフラッシュが永久に出なくなっていた。 */
   }
-  if (photoActive && performance.now() - photoShownAt < 1300) return; // 判定中は最低1.3秒見せる
   flashDone = true;
+  photoActive = false;
   $('photoUI').style.display = 'none';
   let rank = finishRankOf(targetNick);
   if (!watchMode && foulCount >= 3) rank = Math.min(fieldSize, rank + (foulCount >= 5 ? 3 : 2)); // 降着見込み
   showGoalFlash(rank, label);
 }
+let goalFlashTimer = 0;
 function showGoalFlash(place, label) {
   const f = $('goalFlash');
   $('goalFlashMain').textContent = place + '着！';
   $('goalFlashSub').textContent = (label ? label + ' ／ ' : '') + fieldSize + '頭中';
-  f.classList.add('show');
+  /* フェーズ45で修正: 表示クラスは CSS の定義どおり 'on'（#goalFlash.on）。
+     移植時に 'show' と書かれており、対応する CSS ルールが存在しないため
+     フラッシュが一切表示されなくなっていた（1人用 showGoalFlash は 'on'）。 */
+  f.classList.add('on');
   crowdPulse(); // フェーズ30: 旧 sfx('cheer') の単発歓声は継続歓声のピーク（パルス）に統合（flashDone 経由で1レース1回）
-  setTimeout(() => f.classList.remove('show'), 2600);
+  if (goalFlashTimer) clearTimeout(goalFlashTimer);
+  goalFlashTimer = setTimeout(() => f.classList.remove('on'), 2600);
 }
 
 /* ---------- 観戦カメラ（1人用 updateWatchCamera を移植） ---------- */
@@ -4700,29 +4814,74 @@ function smoothRunner(r, nick, dt, now) {
   r.animSpeed = dt > 0 ? (r.smoothDist - prev) / dt : 0;
 }
 let frameTimeScale = 1; // 自馬の時計の倍率（フェーズ26で接戦スロー廃止のため常に1）。脚アニメを物理と同じ時計で進めるために updateMeshes へ渡す
-/* ---------- 動的解像度スケーリング（フェーズ30） ----------
-   通常時は従来どおり上限（devicePixelRatio 最大1.75）のまま。フレーム時間が
-   持続的に重い時だけ pixelRatio を段階的に下げ、軽くなれば元へ戻す。
-   「常時下げる」のではなく負荷ピーク時の一時調整なので、軽い場面の
-   見た目（解像度）は従来と同一。影・モデル・テクスチャには触らない。 */
-const RES_FRAC = [1.0, 0.85, 0.7, 0.57];
+/* ---------- 画質モード（フェーズ45） ----------
+   きれい = フェーズ44までの画質そのまま（上限解像度・影2048・土煙フル）。
+   標準（既定）= 見た目のパラメータは きれい と同一で、負荷対策だけを強化
+   （動的解像度の反応を速くし最終段 0.5 を追加、遠方馬の騎手ポーズ更新を
+   脚アニメと同じ間引きに揃える）。軽い = 解像度上限1.0・影1024（ソフト
+   シャドウなし）・土煙45%・遠方アニメ間引きを強めて FPS を優先する。
+   選択は localStorage の km_quality に保存し、設定から即時反映する。 */
+const QUALITY_MODES = {
+  high:     { prCap: 1.75, shadowSize: 2048, shadowSoft: true,  dustMul: 1.0,  animFar1: 55, animFar2: 110, animFar3: 0,   resFrac: [1.0, 0.85, 0.7, 0.57] },
+  standard: { prCap: 1.75, shadowSize: 2048, shadowSoft: true,  dustMul: 1.0,  animFar1: 55, animFar2: 110, animFar3: 0,   resFrac: [1.0, 0.85, 0.7, 0.57, 0.5] },
+  light:    { prCap: 1.0,  shadowSize: 1024, shadowSoft: false, dustMul: 0.45, animFar1: 35, animFar2: 70,  animFar3: 130, resFrac: [1.0, 0.85, 0.7, 0.57] },
+};
+let qualityMode = localStorage.getItem('km_quality') || 'standard';
+if (!QUALITY_MODES[qualityMode]) qualityMode = 'standard';
+let dustRateMul = QUALITY_MODES[qualityMode].dustMul;
+let resFrozen = false; // 検証用（__km.perfCtl）: 動的解像度を止めて要因を分離する
+function basePixelRatio() { return Math.min(devicePixelRatio || 1, QUALITY_MODES[qualityMode].prCap); }
+function setQualityMode(mode) {
+  if (!QUALITY_MODES[mode]) return;
+  qualityMode = mode;
+  try { localStorage.setItem('km_quality', mode); } catch (e) { /* 保存できなくても切替自体は行う */ }
+  const cfg = QUALITY_MODES[mode];
+  dustRateMul = cfg.dustMul;
+  resIdx = 0; resHotSince = 0; resCoolSince = 0;
+  if (renderer) {
+    renderer.setPixelRatio(basePixelRatio());
+    const soft = cfg.shadowSoft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (renderer.shadowMap.type !== soft) {
+      renderer.shadowMap.type = soft;
+      // シャドウ方式の切替は全マテリアルの再コンパイルが必要
+      if (scene) scene.traverse(o => {
+        if (!o.material) return;
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; });
+      });
+    }
+  }
+  if (sunLight && sunLight.shadow.mapSize.x !== cfg.shadowSize) {
+    sunLight.shadow.mapSize.set(cfg.shadowSize, cfg.shadowSize);
+    if (sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; }
+  }
+  const sel = $('setQuality');
+  if (sel) sel.value = mode;
+}
+/* ---------- 動的解像度スケーリング（フェーズ30→45） ----------
+   通常時は画質モードの上限解像度のまま。フレーム時間が持続的に重い時だけ
+   pixelRatio を段階的に下げ、軽くなれば元へ戻す。「常時下げる」のでは
+   なく負荷ピーク時の一時調整なので、軽い場面の見た目は従来と同一。
+   フェーズ45: 反応を速めた（判定 26→24ms、継続 800→500ms）。標準モードは
+   最終段 0.5 まで下げる（きれいモードは従来どおり 0.57 止まり）。 */
 let resIdx = 0, resEmaMs = 16, resHotSince = 0, resCoolSince = 0;
 function dynResTick(dtSec, now) {
-  if (!renderer || dtSec <= 0) return;
+  if (!renderer || dtSec <= 0 || resFrozen) return;
+  const frac = QUALITY_MODES[qualityMode].resFrac;
+  if (resIdx > frac.length - 1) resIdx = frac.length - 1;
   resEmaMs = resEmaMs * 0.95 + Math.min(100, dtSec * 1000) * 0.05;
-  if (resEmaMs > 26) { // 持続的に重い（約38fps未満）
+  if (resEmaMs > 24) { // 持続的に重い（約42fps未満）
     if (!resHotSince) resHotSince = now;
     resCoolSince = 0;
-    if (now - resHotSince > 800 && resIdx < RES_FRAC.length - 1) {
+    if (now - resHotSince > 500 && resIdx < frac.length - 1) {
       resIdx++; resHotSince = 0;
-      renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75) * RES_FRAC[resIdx]);
+      renderer.setPixelRatio(basePixelRatio() * frac[resIdx]);
     }
   } else if (resEmaMs < 13.5) { // 持続的に軽い（約74fps超）→ ゆっくり元へ
     if (!resCoolSince) resCoolSince = now;
     resHotSince = 0;
     if (now - resCoolSince > 4000 && resIdx > 0) {
       resIdx--; resCoolSince = 0;
-      renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75) * RES_FRAC[resIdx]);
+      renderer.setPixelRatio(basePixelRatio() * frac[resIdx]);
     }
   } else { resHotSince = 0; resCoolSince = 0; }
 }
@@ -5296,6 +5455,41 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
       perfStats: { ...perfStats },
       shadowAutoUpdate: renderer ? renderer.shadowMap.autoUpdate : null,
     }),
+    // 検証用（フェーズ45）: シーン内の三角形/メッシュ内訳（ルートオブジェクト単位）と
+    // 画質モードの状態・実験用トグル（動的解像度の凍結、解像度/影/ダストの個別切替）
+    sceneProbe: () => {
+      if (!scene) return null;
+      const trisOf = o => { const g = o.geometry; if (!g) return 0; const p = g.index ? g.index.count : (g.attributes.position ? g.attributes.position.count : 0); return Math.floor(p / 3) * (o.isInstancedMesh ? o.count : 1); };
+      const groups = {}; const top = [];
+      scene.traverse(o => {
+        if (!o.isMesh && !o.isPoints && !o.isLine) return;
+        let root = o; while (root.parent && root.parent !== scene) root = root.parent;
+        const key = (root.name || root.type || '?') + (root.userData && root.userData.kind ? ':' + root.userData.kind : '');
+        const t = trisOf(o);
+        groups[key] = groups[key] || { tris: 0, meshes: 0, castTris: 0 };
+        groups[key].tris += t; groups[key].meshes++;
+        if (o.castShadow) groups[key].castTris += t;
+        top.push({ name: o.name || o.type, tris: t, cast: !!o.castShadow, root: key });
+      });
+      top.sort((a, b) => b.tris - a.tris);
+      return { groups, top: top.slice(0, 15) };
+    },
+    qualityProbe: () => ({ mode: qualityMode, cfg: QUALITY_MODES[qualityMode], resFrozen, dustRateMul }),
+    flashProbe: () => ({ flashDone, photoActive, myFinish: finishTimes.has(myName) ? finishTimes.get(myName) : null, ftCount: finishTimes.size, racing }),
+    perfCtl: (cmd) => {
+      if (cmd === 'freeze') { resFrozen = true; return 'frozen'; }
+      if (cmd === 'unfreeze') { resFrozen = false; return 'unfrozen'; }
+      if (cmd === 'resFull') { if (renderer) renderer.setPixelRatio(basePixelRatio()); return renderer ? renderer.getPixelRatio() : null; }
+      if (cmd === 'res057') { if (renderer) renderer.setPixelRatio(basePixelRatio() * 0.57); return renderer ? renderer.getPixelRatio() : null; }
+      if (cmd === 'shadowOff') { if (sunLight) sunLight.castShadow = false; return 'off'; }
+      if (cmd === 'shadowOn') { if (sunLight) sunLight.castShadow = true; return 'on'; }
+      if (cmd === 'dustOff') { if (dust) dust.points.visible = false; return 'off'; }
+      if (cmd === 'dustOn') { if (dust) dust.points.visible = true; return 'on'; }
+      if (cmd === 'qualityLight') { setQualityMode('light'); return qualityMode; }
+      if (cmd === 'qualityStandard') { setQualityMode('standard'); return qualityMode; }
+      if (cmd === 'qualityHigh') { setQualityMode('high'); return qualityMode; }
+      return 'unknown';
+    },
     // 検証用（フェーズ28）: 判定の純粋関数チェック（仮の standings で発動/非発動を見る）
     closeTry: (gapSec) => {
       const st = [
@@ -5430,7 +5624,7 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
   };
 }
 /* フェーズ30: パフォーマンス計測カウンタ（__km.perfProbe で公開） */
-const perfStats = { mixerCalls: 0, mixerSkipped: 0, bridleSkipped: 0 };
+const perfStats = { mixerCalls: 0, mixerSkipped: 0, bridleSkipped: 0, riderSkipped: 0 };
 const _umP = { x: 0, z: 0, dx: 0, dz: 0, t: 0 }, _umPA = { x: 0, z: 0, dx: 0, dz: 0, t: 0 }, _umPB = { x: 0, z: 0, dx: 0, dz: 0, t: 0 };
 /* ---------- 生き物らしさ（フェーズ44） ----------
    実モデル（Bay Horse / 騎手GLB）の既存ボーンへ、アニメーション・ポーズの
@@ -5536,7 +5730,10 @@ function updateMeshes(dt) {
        省いた分の dt は蓄積して次回にまとめて進める（歩様の進み具合は不変）。
        遠方では脚の動きの差は判別できないため見た目は変わらない。 */
     let animDiv = 1;
-    if (!isMe && !replayMode) animDiv = dc > 110 ? 3 : dc > 55 ? 2 : 1;
+    if (!isMe && !replayMode) {
+      const q = QUALITY_MODES[qualityMode]; // フェーズ45: 間引きの距離閾値は画質モード連動（標準/きれい=従来どおり 55/110m、軽い=35/70m＋130m超は1/4）
+      animDiv = (q.animFar3 && dc > q.animFar3) ? 4 : dc > q.animFar2 ? 3 : dc > q.animFar1 ? 2 : 1;
+    }
     mesh.userData.animAcc = (mesh.userData.animAcc || 0) + dt;
     mesh.userData.animTick = (mesh.userData.animTick || 0) + 1;
     const doAnim = animDiv === 1 || (mesh.userData.animTick % animDiv) === 0;
@@ -5549,7 +5746,7 @@ function updateMeshes(dt) {
       let nearby = 0;
       runners.forEach((o, on) => { if (on !== nick && Math.abs((on === myName ? myDist : o.smoothDist) - d) < 7) nearby++; });
       const densityMul = Math.min(2.0, 1 + nearby * 0.18);
-      let rate = (spd - 5) * 1.15 * 1.3 * densityMul * goingDustMul * (isMe ? 0.4 : 1) * (!isMe && dc > 60 ? 0.5 : 1); // フェーズ44: 砂ぼこりを少し増やす（×1.3。プール1500に対して定常約1000で収まる範囲）
+      let rate = (spd - 5) * 1.15 * 1.3 * densityMul * goingDustMul * (isMe ? 0.4 : 1) * (!isMe && dc > 60 ? 0.5 : 1) * dustRateMul; // フェーズ44: 砂ぼこりを少し増やす（×1.3。プール1500に対して定常約1000で収まる範囲）。フェーズ45: 画質モードの発生倍率（軽い=0.45、他=1.0）
       mesh.userData.dustAcc = (mesh.userData.dustAcc || 0) + rate * dt;
       const back = isMe ? 2.1 : 1.35;
       while (mesh.userData.dustAcc >= 1) {
@@ -5599,6 +5796,11 @@ function updateMeshes(dt) {
     // 騎手: 馬の歩様位相に完全同期させる（フェーズ15で前後動・前傾・内傾を追加）
     const vis = mesh.userData.vis;
     if (vis) {
+      /* フェーズ45: 騎手・胴体のポーズ更新（前傾・揺れ・内傾・騎手の命）は
+         脚アニメと同じ間引きに揃える。従来は遠方馬でも毎フレーム全頭ぶん
+         計算していたが、ポーズは位相（距離駆動）の関数なので、間引きフレーム
+         で前回値を保持しても歩様との同期は崩れない。自馬は常時毎フレーム。 */
+      if (isMe || doAnim) {
       // 前傾: 速度ベース＋ペースで強まる（自機はペース/ムチに連動、NPCは直線で強まる）
       let crouchF = 0.75;
       if (isMe) crouchF = paceKey === 'pushL' ? 1.0 : paceKey === 'pushS' ? 0.85 : paceKey === 'osae' ? 0.6 : 0.75;
@@ -5636,6 +5838,7 @@ function updateMeshes(dt) {
       } else vis.jock.rotation.z = 0;
       // 騎手の命（フェーズ44）: 手綱さばき・ムチ・前傾をボーンで重ねる（手綱は手の位置に追従する）
       applyRiderLife(vis, { ph, sf: sfH, isMe, spd, remain: RACE_DIST - d, crouch, tNow: performance.now() / 1000 });
+      } else perfStats.riderSkipped++;
       // 手綱の追従計算は遠方では間引く（細い線分で遠方では差が見えない。自馬は常時）
       if (racing || d > 0) { if (isMe || dc <= 45 || doAnim) vis.updateBridle(); else perfStats.bridleSkipped++; }
     }
