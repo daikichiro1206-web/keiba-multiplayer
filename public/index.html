@@ -733,7 +733,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase49';
+const CLIENT_BUILD = 'phase50';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -1602,24 +1602,66 @@ float lookPatternMask(vec3 p, vec3 n, float kind) {
   return lookTiled(p, n, kind);
 }
 `;
-/* Coat マテリアルへ模様シェーダを注入する（makeModelHorse から呼ぶ）。
-   模様は diffuseColor の段階で毛色へ混ぜるため、既存のライティング・
-   フェーズ27の毛色レシピには影響しない。 */
-function applyLookPattern(mat, look) {
-  const kind = LOOK_PAT_KIND[look.pattern] || 0;
-  if (!kind) return;
-  const patColor = new THREE.Color(look.patColor != null ? look.patColor : 0xf5f2ea);
+/* 毛並みディテール（フェーズ50）: バインドポーズ座標から作る手続きノイズ。
+   毛流れに沿って z 方向へ伸ばした細ノイズ＋中域のムラで、平坦な塗りに
+   見えないようにする。外部テクスチャは足さない（容量・読込ゼロ）。 */
+const COAT_DETAIL_GLSL = /* glsl */`
+float coatHash(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.23));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float coatNoise(vec3 p) {
+  vec3 ip = floor(p);
+  vec3 fp = fract(p);
+  fp = fp * fp * (3.0 - 2.0 * fp);
+  float n000 = coatHash(ip);
+  float n100 = coatHash(ip + vec3(1.0, 0.0, 0.0));
+  float n010 = coatHash(ip + vec3(0.0, 1.0, 0.0));
+  float n110 = coatHash(ip + vec3(1.0, 1.0, 0.0));
+  float n001 = coatHash(ip + vec3(0.0, 0.0, 1.0));
+  float n101 = coatHash(ip + vec3(1.0, 0.0, 1.0));
+  float n011 = coatHash(ip + vec3(0.0, 1.0, 1.0));
+  float n111 = coatHash(ip + vec3(1.0, 1.0, 1.0));
+  return mix(mix(mix(n000, n100, fp.x), mix(n010, n110, fp.x), fp.y),
+             mix(mix(n001, n101, fp.x), mix(n011, n111, fp.x), fp.y), fp.z);
+}
+float coatGrain(vec3 p) {
+  return coatNoise(vec3(p.x * 170.0, p.y * 170.0, p.z * 30.0)) * 0.62 + coatNoise(p * 34.0) * 0.38;
+}
+`;
+/* Coat マテリアルへのシェーダ注入（makeModelHorse から呼ぶ）。
+   フェーズ49の模様（diffuseColor の段階で毛色へ混ぜるため、既存のライ
+   ティング・フェーズ27の毛色レシピには影響しない）に加え、フェーズ50で
+   全頭共通の質感ディテールを同じ注入に統合した:
+   - 毛流れの濃淡（diffuse に ±3% 弱）と粗さのムラ（±0.10）
+   - 汗ばんだツヤ: 視線が滑る角度（フレネル）でのみ粗さを下げ、光の帯を作る
+   - 鼻先の湿り: 頭の前端下部（バインド座標 z>0.82・y<0.47）だけ粗さを
+     大きく下げ、わずかに濃くする
+   模様なし（kind=0）でも質感分は常に効く。 */
+function applyCoatShader(mat, look) {
+  const kind = look ? (LOOK_PAT_KIND[look.pattern] || 0) : 0;
+  const patColor = new THREE.Color(look && look.patColor != null ? look.patColor : 0xf5f2ea);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPatColor = { value: patColor };
     shader.uniforms.uPatKind = { value: kind };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLookPos;\nvarying vec3 vLookNrm;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLookPos = position;\nvLookNrm = normal;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vLookPos;\nvarying vec3 vLookNrm;\nuniform vec3 uPatColor;\nuniform float uPatKind;\n' + LOOK_GLSL)
-      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, uPatColor, lookPatternMask(vLookPos, normalize(vLookNrm), uPatKind));');
+    let fs = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vLookPos;\nvarying vec3 vLookNrm;\nuniform vec3 uPatColor;\nuniform float uPatKind;\n' + LOOK_GLSL + COAT_DETAIL_GLSL);
+    let colorInject = '\n  float coatGr = coatGrain(vLookPos);\n  diffuseColor.rgb *= 0.972 + coatGr * 0.056;';
+    if (kind) colorInject += '\n  diffuseColor.rgb = mix(diffuseColor.rgb, uPatColor, lookPatternMask(vLookPos, normalize(vLookNrm), uPatKind));';
+    colorInject += '\n  float noseWet = smoothstep(0.82, 0.94, vLookPos.z) * (1.0 - smoothstep(0.33, 0.47, vLookPos.y)) * smoothstep(0.05, 0.35, normalize(vLookNrm).z);\n  diffuseColor.rgb *= 1.0 - noseWet * 0.12;';
+    fs = fs.replace('#include <color_fragment>', '#include <color_fragment>' + colorInject);
+    fs = fs.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  roughnessFactor = clamp(roughnessFactor + (coatGr - 0.5) * 0.20, 0.10, 1.0);
+  float coatFres = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.0);
+  roughnessFactor = clamp(roughnessFactor - coatFres * 0.17, 0.08, 1.0);
+  roughnessFactor = mix(roughnessFactor, 0.15, noseWet * 0.8);`);
+    shader.fragmentShader = fs;
   };
-  mat.customProgramCacheKey = () => 'lookpat' + kind;
+  mat.customProgramCacheKey = () => 'coat50_' + kind;
 }
 
 /* 見た目ショップの見本スウォッチ（2D: 毛色ベース＋模様の簡易描画）。
@@ -1772,22 +1814,23 @@ function pvLoop(now) {
   if (pvGroundTex) pvGroundTex.offset.x += PV_SPD * dt / PV_TILE; // 地面は進行方向と逆へ流れる
   if (pvMesh && pvMesh.userData.anim) {
     const sf = clamp(PV_SPD / 17, 0, 1.15);
-    pvMesh.userData.anim.mixer.update(dt * (0.12 + sf * 1.05));
+    pvMesh.userData.anim.mixer.update(dt * gallopTimeScale(PV_SPD)); // フェーズ50: 無滑りレート
     const vis = pvMesh.userData.vis;
     if (vis) {
-      // 騎手・胴体の揺れを歩様位相に同期（レース側と同一の式・定数）
-      const susp = Math.pow(Math.max(0, Math.sin(pvPhase - 0.55)), 2);
+      // 騎手・胴体の揺れは脚クリップの位相に同期（フェーズ50。式・定数はレース側と同一）
+      const pvBob = clipBobPhase(pvMesh, pvPhase);
+      const susp = Math.pow(Math.max(0, Math.sin(pvBob - 0.55)), 2);
       if (vis.bodyG) {
-        vis.bodyG.position.y = susp * 0.085 * sf - Math.pow(Math.max(0, Math.sin(pvPhase + 2.2)), 2) * 0.03 * sf;
-        vis.bodyG.rotation.x = -Math.sin(pvPhase - 0.35) * 0.045 * sf;
-        vis.bodyG.rotation.z = Math.sin(pvPhase) * 0.012 * sf;
+        vis.bodyG.position.y = susp * 0.085 * sf - Math.pow(Math.max(0, Math.sin(pvBob + 2.2)), 2) * 0.03 * sf;
+        vis.bodyG.rotation.x = -Math.sin(pvBob - 0.35) * 0.045 * sf;
+        vis.bodyG.rotation.z = Math.sin(pvBob) * 0.012 * sf;
       }
-      vis.jock.rotation.x = clamp((PV_SPD - 12) / 6, 0, 1) * 0.85 * 0.16 + Math.sin(pvPhase - 0.9) * 0.02 * sf;
-      vis.jock.position.y = 1.66 + susp * 0.05 * sf + Math.abs(Math.sin(pvPhase)) * 0.02;
+      vis.jock.rotation.x = clamp((PV_SPD - 12) / 6, 0, 1) * 0.85 * 0.16 + Math.sin(pvBob - 0.9) * 0.02 * sf;
+      vis.jock.position.y = 1.66 + susp * 0.05 * sf + Math.abs(Math.sin(pvBob)) * 0.02;
       vis.jock.position.z = 0.08;
       // プレビューでも尾・首と手綱さばきを入れる（フェーズ44）
-      applyHorseLife(pvMesh, dt, PV_SPD, pvPhase, null);
-      applyRiderLife(vis, { ph: pvPhase, sf, isMe: false, spd: PV_SPD, remain: 9999, crouch: 0.85, tNow: now / 1000 });
+      applyHorseLife(pvMesh, dt, PV_SPD, pvBob, null);
+      applyRiderLife(vis, { ph: pvBob, sf, isMe: false, spd: PV_SPD, remain: 9999, crouch: 0.85, tNow: now / 1000 });
       vis.updateBridle();
     }
   }
@@ -2585,7 +2628,7 @@ function makeModelHorse(horseId, num, silksOverride, lookOverride) {
     : baseSilks;
   /* 馬の見た目カスタム（フェーズ49）: 装着中の見た目があれば、毛色・
      たてがみ色を差し替える（null の要素は馬ごとのまま）。模様は下の
-     Coat マテリアルへのシェーダ注入（applyLookPattern）で重ねる。 */
+     Coat マテリアルへのシェーダ注入（applyCoatShader）で重ねる。 */
   const def = lookOverride
     ? { ...defSilks, coat: lookOverride.coat != null ? lookOverride.coat : defSilks.coat, mane: lookOverride.mane != null ? lookOverride.mane : defSilks.mane }
     : defSilks;
@@ -2617,12 +2660,26 @@ function makeModelHorse(horseId, num, silksOverride, lookOverride) {
       const shopCoat = !!(lookOverride && lookOverride.coat != null);
       const lift = shopCoat ? clamp((lumT - 0.28) * 0.65, 0, 0.34) : clamp((lumT - 0.30) * 0.45, 0, 0.22);
       if (lift > 0) o.material.emissive.setRGB(tint.r * lift, tint.g * lift, tint.b * lift);
-      // 馬の見た目カスタム（フェーズ49）: 模様はバインドポーズ座標から描く
-      if (lookOverride && lookOverride.pattern) applyLookPattern(o.material, lookOverride);
+      /* 質感アップ（フェーズ50）: GLB 付属の毛皮法線マップを強め、首・肩・
+         臀部の筋肉の凹凸と毛流れが光で出るようにする。粗さは 0.55→0.52
+         （シェーダ側のムラ・汗ツヤと合わせて使う）。模様（フェーズ49）と
+         質感ディテールは applyCoatShader の1回の注入で重ねる。 */
+      if (o.material.normalScale) o.material.normalScale.set(1.3, 1.3);
+      o.material.roughness = 0.52;
+      applyCoatShader(o.material, lookOverride);
     } else if (o.material.name === 'Hair') {
       // たてがみ/尾も同様: テクスチャ平均 0.83 × 頂点色平均 (0.012, 0.008,
       // 0.006) が実効ベース。旧除数 0.315 では全頭ほぼ黒になっていた。
       o.material.color.setRGB(clamp(maneTint.r / 0.0078, 0.05, 200), clamp(maneTint.g / 0.0052, 0.05, 200), clamp(maneTint.b / 0.0038, 0.05, 200));
+      // 質感アップ（フェーズ50）: 毛束の法線を少し強め、粗さを下げて鈍いツヤを出す
+      if (o.material.normalScale) o.material.normalScale.set(1.25, 1.25);
+      o.material.roughness = 0.47;
+    } else if (o.material.name === 'Eye_Brown') {
+      // 目の湿ったツヤ（フェーズ50）: GLB の clearcoat（0.4）を上限側へ寄せる
+      if ('clearcoat' in o.material) { o.material.clearcoat = 1.0; o.material.clearcoatRoughness = 0.08; }
+      o.material.roughness = 0.06;
+    } else if (o.material.name === 'Hoof' || o.material.name === 'Hoof_Light') {
+      o.material.roughness = 0.36; // 蹄の軽い磨き感（フェーズ50）
     }
   });
   bodyG.add(horseScene); // モデルは素で +z 向き（マルチ版の進行方向と一致、回転なし）
@@ -2978,24 +3035,44 @@ function makeDirtMarksCanvas() {
   }
   return c;
 }
-// スタンドの観客: 実物は落ち着いたグレーの塊に見えるので、彩度を抑えたドットで表現（1人用と同方針）
+// スタンドの観客: 実物は落ち着いたグレーの塊に見えるので彩度は抑えたまま、
+// フェーズ50で「点」から「頭＋肩のシルエット」に作り替えた（解像度も
+// 512×128→1024×256）。列ごとに後ろから前へ描き、頭の下に薄い陰を入れて
+// 人の重なりと立体感を出す。色は決定的乱数で固定（再読込で変わらない）。
 function crowdTexture() {
-  const cc = document.createElement('canvas'); cc.width = 512; cc.height = 128;
+  const cc = document.createElement('canvas'); cc.width = 1024; cc.height = 256;
   const cg = cc.getContext('2d');
-  const bgGrad = cg.createLinearGradient(0, 0, 0, 128);
-  bgGrad.addColorStop(0, '#565d63'); bgGrad.addColorStop(0.75, '#454b51'); bgGrad.addColorStop(1, '#383e44');
-  cg.fillStyle = bgGrad; cg.fillRect(0, 0, 512, 128);
-  for (let ry = 10; ry < 128; ry += 11) { cg.fillStyle = 'rgba(20,24,28,0.35)'; cg.fillRect(0, ry, 512, 2); }
-  const cols = ['#8d9299', '#7c8288', '#9aa0a4', '#6e747b', '#a39a8b', '#8b8578', '#75808a', '#94908a', '#5f6a72', '#a8a49a'];
-  const accent = ['#7d6a5a', '#6d7a6a', '#7a6d7d', '#6a7a84', '#84755e'];
-  for (let i = 0; i < 5200; i++) {
-    const useAccent = Math.random() < 0.10;
-    cg.fillStyle = useAccent ? accent[(Math.random() * accent.length) | 0] : cols[(Math.random() * cols.length) | 0];
-    cg.globalAlpha = 0.55 + Math.random() * 0.4;
-    const px = Math.random() * 510, py = 4 + Math.random() * 118;
-    cg.fillRect(px, py, 2.6, 3.6);
-    cg.fillStyle = 'rgba(196,164,138,0.85)';
-    cg.fillRect(px + 0.5, py - 1.8, 1.7, 1.8);
+  const bgGrad = cg.createLinearGradient(0, 0, 0, 256);
+  bgGrad.addColorStop(0, '#596066'); bgGrad.addColorStop(0.75, '#474d54'); bgGrad.addColorStop(1, '#3a4046');
+  cg.fillStyle = bgGrad; cg.fillRect(0, 0, 1024, 256);
+  for (let ry = 20; ry < 256; ry += 22) { cg.fillStyle = 'rgba(18,22,26,0.35)'; cg.fillRect(0, ry, 1024, 3); }
+  const clothes = ['#7e858d', '#6d747c', '#8f959b', '#646b73', '#9a958a', '#7d7668', '#707c88', '#8a8578', '#5d686f', '#a09b90', '#757b83', '#68625a'];
+  const accent = ['#8a6f56', '#71806e', '#7d6d84', '#6b7f8c', '#8a7a5c', '#96503f', '#4f6f8f', '#5d7a52'];
+  const skin = ['#c9a486', '#b89372', '#d4b28e', '#a87f5f', '#8a6248'];
+  let seed = 90210;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (let row = 0; row < 9; row++) {
+    const baseY = 26 + row * 25 + rnd() * 4;
+    for (let x = -6; x < 1030; x += 8.5 + rnd() * 3) {
+      const col = rnd() < 0.09 ? accent[(rnd() * accent.length) | 0] : clothes[(rnd() * clothes.length) | 0];
+      const sk = skin[(rnd() * skin.length) | 0];
+      const w = 7.5 + rnd() * 2.5, hh = 4.6 + rnd() * 1.2;
+      cg.globalAlpha = 0.82 + rnd() * 0.18;
+      // 肩（台形）
+      cg.fillStyle = col;
+      cg.beginPath();
+      cg.moveTo(x - w * 0.72, baseY + 13);
+      cg.lineTo(x - w * 0.34, baseY + hh * 0.9);
+      cg.lineTo(x + w * 0.34, baseY + hh * 0.9);
+      cg.lineTo(x + w * 0.72, baseY + 13);
+      cg.closePath(); cg.fill();
+      // 頭
+      cg.fillStyle = sk;
+      cg.beginPath(); cg.ellipse(x, baseY, hh * 0.52, hh * 0.62, 0, 0, 7); cg.fill();
+      // 頭の下半分の薄い陰（顎・首の陰影）
+      cg.fillStyle = 'rgba(40,32,24,0.18)';
+      cg.beginPath(); cg.ellipse(x, baseY + hh * 0.28, hh * 0.52, hh * 0.36, 0, 0, Math.PI); cg.fill();
+    }
   }
   cg.globalAlpha = 1;
   const ct = new THREE.CanvasTexture(cc); ct.colorSpace = THREE.SRGBColorSpace; ct.anisotropy = 4; return ct;
@@ -3051,6 +3128,18 @@ function glassTexture() {
   const grad = g.createLinearGradient(0, 0, 0, 64);
   grad.addColorStop(0, '#cfe4ee'); grad.addColorStop(0.45, '#8fb2c4'); grad.addColorStop(1, '#5d7f94');
   g.fillStyle = grad; g.fillRect(0, 0, 256, 64);
+  // フェーズ50: パネルごとの明暗差（ガラス1枚ごとの反射のばらつき）と、
+  // 上部の空の映り込み帯を強めて「板」ではなく「窓」に見せる
+  let gseed = 1357;
+  const grnd = () => { gseed = (gseed * 1103515245 + 12345) & 0x7fffffff; return gseed / 0x7fffffff; };
+  for (let px = 0; px < 256; px += 32) {
+    const v = grnd();
+    g.fillStyle = v < 0.5 ? 'rgba(255,255,255,' + (0.03 + v * 0.10).toFixed(3) + ')' : 'rgba(24,40,52,' + (0.03 + (v - 0.5) * 0.12).toFixed(3) + ')';
+    g.fillRect(px, 0, 32, 64);
+  }
+  const skyBand = g.createLinearGradient(0, 0, 0, 20);
+  skyBand.addColorStop(0, 'rgba(255,244,214,0.30)'); skyBand.addColorStop(1, 'rgba(255,244,214,0)');
+  g.fillStyle = skyBand; g.fillRect(0, 0, 256, 20);
   g.fillStyle = 'rgba(255,255,255,0.20)';
   for (let i = 0; i < 5; i++) { g.save(); g.translate(i * 58 - 20, 0); g.rotate(0.5); g.fillRect(0, -14, 13, 96); g.restore(); }
   g.fillStyle = 'rgba(30,44,54,0.5)';
@@ -3078,6 +3167,11 @@ function facadeTexture() {
   }
   for (let s = 0; s < 40; s++) { g.fillStyle = 'rgba(90,84,70,' + (0.05 + Math.random() * 0.09) + ')';
     const sx = Math.random() * 256; g.fillRect(sx, 40 + Math.random() * 120, 2.2, 40 + Math.random() * 70); }
+  // フェーズ50: 階ごとのスラブ線（床版の継ぎ目）を薄く入れて壁面に区切りを作る
+  for (let fy = 58; fy < 250; fy += 46) {
+    g.fillStyle = 'rgba(105,98,84,0.30)'; g.fillRect(0, fy, 256, 2);
+    g.fillStyle = 'rgba(255,255,255,0.09)'; g.fillRect(0, fy + 2, 256, 1);
+  }
   g.fillStyle = 'rgba(96,90,76,0.35)'; g.fillRect(0, 238, 256, 18);
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 1);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
@@ -3093,6 +3187,32 @@ function glowTexture() { // 昼間の淡いハロー用ラジアルグラデー�
   g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
   _glowTexCache = new THREE.CanvasTexture(c);
   return _glowTexCache;
+}
+/* コース端のエプロン（フェーズ50）: ダートと芝の境界に重ねる、砂と芝が
+   混ざった薄い帯。v方向（帯の幅方向）の両端で消える分布で斑を打ち、
+   硬い境界線と地面の高さの段差感を消す。テクスチャは使い回す。 */
+let _apronTexCache = null;
+function apronTexture() {
+  if (_apronTexCache) return _apronTexCache;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 256, 128);
+  let seed = 5177;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (let i = 0; i < 5200; i++) {
+    const y = rnd() * 128;
+    const edge = Math.sin((y / 128) * Math.PI); // 両端 0 → 中央 1
+    if (rnd() > edge * 0.95) continue;
+    if (rnd() < 0.52) g.fillStyle = 'rgba(196,164,116,' + (0.16 + rnd() * 0.30).toFixed(3) + ')';
+    else g.fillStyle = 'rgba(96,124,66,' + (0.14 + rnd() * 0.26).toFixed(3) + ')';
+    g.fillRect(rnd() * 256, y, 1.5 + rnd() * 3.2, 1.2 + rnd() * 2.0);
+  }
+  const grad = g.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, 'rgba(190,158,108,0)'); grad.addColorStop(0.5, 'rgba(190,158,108,0.20)'); grad.addColorStop(1, 'rgba(190,158,108,0)');
+  g.fillStyle = grad; g.fillRect(0, 0, 256, 128);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  _apronTexCache = t;
+  return t;
 }
 /* コース中心線から offset した位置に幅 width の帯を敷く（フェーズ31: 弧長サンプリングに統一） */
 function ribbon(offset, width, y, mat, uvScale = 9) {
@@ -3142,6 +3262,8 @@ function buildRail(offset) {
   grp.add(posts);
   for (const h of [1.82, 1.15, 0.55]) {
     const tube = new THREE.Mesh(new THREE.TubeGeometry(new OffsetCurve(offset, h), 720, 0.058, 8, true), railMat);
+    tube.receiveShadow = true; // 馬の影がレールに落ちる（フェーズ50）
+    if (h === 1.82) tube.castShadow = true; // 最上段レールの影をダートに落とす（フェーズ50。影パスの追加はこの2本だけに抑える）
     grp.add(tube);
   }
   return grp;
@@ -3172,7 +3294,7 @@ function buildGrandstand() {
     g.add(crowd);
   }
   add(new THREE.BoxGeometry(0.3, 0.9, 124), std(0x8c2f26, 0.7), A + 19.6, 8.6, 0);            // 赤い帯（ファシア）
-  add(new THREE.BoxGeometry(0.3, 2.4, 104), new THREE.MeshStandardMaterial({ map: glassTexture(), roughness: 0.22, metalness: 0.35 }), A + 19.7, 10.6, 0); // ガラス面（空の映り込み）
+  add(new THREE.BoxGeometry(0.3, 2.4, 104), new THREE.MeshStandardMaterial({ map: glassTexture(), roughness: 0.15, metalness: 0.55 }), A + 19.7, 10.6, 0); // ガラス面（空の映り込み）
   const ban = new THREE.Mesh(new THREE.PlaneGeometry(112, 1.6), new THREE.MeshBasicMaterial({ map: bannerTexture() }));
   ban.rotation.y = -Math.PI / 2; ban.position.set(A + 19.48, 10.6, 0); g.add(ban);
   add(new THREE.BoxGeometry(21.3, 0.2, 126), std(0xd8d2c4, 0.6), A + 27, 13.05, 0);           // 屋根トリム
@@ -3298,7 +3420,7 @@ function buildVenueDressing() {
       g.add(crowd);
     }
     add(new THREE.BoxGeometry(0.3, 0.9, 112), std(0x8c2f26, 0.7), 5.3, 8.6, 0);
-    add(new THREE.BoxGeometry(0.3, 2.4, 94), new THREE.MeshStandardMaterial({ map: glassTexture(), roughness: 0.22, metalness: 0.35 }), 5.2, 10.6, 0);
+    add(new THREE.BoxGeometry(0.3, 2.4, 94), new THREE.MeshStandardMaterial({ map: glassTexture(), roughness: 0.15, metalness: 0.55 }), 5.2, 10.6, 0);
     const ban = new THREE.Mesh(new THREE.PlaneGeometry(102, 1.6), new THREE.MeshBasicMaterial({ map: bannerTexture() }));
     ban.rotation.y = Math.PI / 2; ban.position.set(5.38, 10.6, 0); g.add(ban);
     add(new THREE.BoxGeometry(21.3, 0.2, 114), std(0xd8d2c4, 0.6), 0, 13.05, 0);
@@ -3410,6 +3532,12 @@ function buildVenueDressing() {
     cg.font = '700 38px sans-serif';
     const rows = ['#ff6b6b', '#ffd93d', '#6bcbff', '#95e06b', '#ff9ff3'];
     for (let i = 0; i < 5; i++) { cg.fillStyle = rows[i]; cg.fillText((i + 1) + '番人気  ' + (2.1 + i * 1.7).toFixed(1) + '倍', 256, 136 + i * 40); }
+    // フェーズ50: 大型スクリーンと同じ走査線＋上部の光を重ね、表示面の質感を揃える
+    cg.fillStyle = 'rgba(0,0,0,0.10)';
+    for (let ly = 0; ly < 320; ly += 3) cg.fillRect(0, ly, 512, 1);
+    const tgrad = cg.createLinearGradient(0, 0, 0, 320);
+    tgrad.addColorStop(0, 'rgba(255,255,255,0.08)'); tgrad.addColorStop(1, 'rgba(0,0,0,0.12)');
+    cg.fillStyle = tgrad; cg.fillRect(0, 0, 512, 320);
     const ct = new THREE.CanvasTexture(cc); ct.colorSpace = THREE.SRGBColorSpace; ct.anisotropy = 4;
     // 両面とも表示面にする（裏側が黒い板に見えると安っぽいため、背中合わせ2面）
     [-0.36, 0.36].forEach(dx => {
@@ -3428,7 +3556,7 @@ function buildVenueDressing() {
     const g = new THREE.Group();
     const base = new THREE.Mesh(new THREE.BoxGeometry(2.8, 7.6, 2.8), new THREE.MeshStandardMaterial({ map: facadeTexture(), roughness: 0.92 }));
     base.position.y = 3.8; base.castShadow = true; base.receiveShadow = true; g.add(base);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.3, 3.4), new THREE.MeshStandardMaterial({ map: glassTexture(), roughness: 0.22, metalness: 0.35 }));
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.3, 3.4), new THREE.MeshStandardMaterial({ map: glassTexture(), roughness: 0.15, metalness: 0.55 }));
     cabin.position.y = 8.75; cabin.castShadow = true; g.add(cabin);
     const roof = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.28, 3.9), std(0x39404a, 0.6));
     roof.position.y = 10.05; roof.castShadow = true; g.add(roof);
@@ -3583,6 +3711,12 @@ function initThree() {
   const lineMat = new THREE.MeshStandardMaterial({ color: 0xf5f2e8, roughness: 1 });
   scene.add(ribbon(-11.2, 0.3, 0.035, lineMat));
   scene.add(ribbon(11.2, 0.3, 0.035, lineMat));
+  // コース端の馴染み（フェーズ50）: ダート端（±11.5）と芝の境界に、砂と芝の
+  // 混ざったエプロンを重ねて境界の硬さと段差感を消す。内側の重なり部分は
+  // ダート（y=0.02）の下に隠れ、外側は芝の上で斑が消えていく。
+  const apronMat = new THREE.MeshStandardMaterial({ map: apronTexture(), transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 });
+  const apronIn = ribbon(-12.05, 1.9, 0.012, apronMat, 14); apronIn.renderOrder = 1; scene.add(apronIn);
+  const apronOut = ribbon(12.05, 1.9, 0.012, apronMat, 14); apronOut.renderOrder = 1; scene.add(apronOut);
   // 内外ラチ
   scene.add(buildRail(-12.4));
   scene.add(buildRail(12.4));
@@ -3607,6 +3741,7 @@ const DEBUG_ORBIT = new URLSearchParams(location.search).has('orbit'); // 検証
 let horseMeshes = new Map(); // nickname -> mesh
 let myDist = 0, myLat = 0, targetLat = 0, latVel = 0, mySpeed = 0, stamina = 100;
 let myPhase = 0; // 自馬の歩様位相（1人用 player.phase と同じく距離で進める。一人称の揺れと騎手の上下動の基準）
+let myBobPhase = null; // フェーズ50: 自馬の脚クリップ位相（clipBobPhase）。updateMeshes が毎フレーム更新し、一人称カメラの揺れもこちらに合わせる
 let lastGallopCycle = 0; // 蹄音の発音管理（歩様の周期番号、フェーズ22）
 let paceKey = 'nari', whipsUsed = 0, whipUntil = 0, whipCdUntil = 0, paceHeat = 0;
 let myRank = 18, fieldSize = 18, myFinished = false, finishFlashAt = 0;
@@ -4186,6 +4321,11 @@ function makeForestBandTexture() {
     g.globalAlpha = 1;
     L.ry = ry;
   }
+  // 帯の足元を霧色に溶かす（フェーズ50: 地面との境目の線を消す）
+  const fade = g.createLinearGradient(0, H * 0.80, 0, H);
+  fade.addColorStop(0, 'rgba(231,220,200,0)');
+  fade.addColorStop(1, 'rgba(231,220,200,0.62)');
+  g.fillStyle = fade; g.fillRect(0, H * 0.80, W, H * 0.20);
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   return tex;
@@ -4954,15 +5094,15 @@ function replayLoop(now) {
     mesh.rotation.y = Math.atan2(p.dx, p.dz);
     const anim = mesh.userData.anim;
     if (anim) {
-      // リプレイの脚も1人用と同一式: mixer.update(dt*(0.25+sf*1.0)*spd)
+      // リプレイの脚も本編と同じ無滑りレート（フェーズ50。旧: (0.25+sf*1.0)）
       const prevD = mesh.userData.replayDist == null ? fr.d[i] : mesh.userData.replayDist;
       const rdd = Math.max(0, fr.d[i] - prevD);
       mesh.userData.replayDist = fr.d[i];
       const estSpd = dt * spd > 0 ? rdd / (dt * spd) : 0;
-      anim.mixer.update(dt * (0.25 + clamp(estSpd / 17, 0, 1.15) * 1.0) * spd);
-      // リプレイでも尾・首の命を入れる（フェーズ44）
+      anim.mixer.update(dt * gallopTimeScale(estSpd) * spd);
+      // リプレイでも尾・首の命を入れる（フェーズ44）。位相は本編同様クリップ同期（フェーズ50）
       mesh.userData.lifePh = (mesh.userData.lifePh || 0) + (estSpd > 0.3 ? rdd / strideLenOf(estSpd) * Math.PI * 2 : dt * spd * 0.7);
-      applyHorseLife(mesh, dt * spd, estSpd, mesh.userData.lifePh, null);
+      applyHorseLife(mesh, dt * spd, estSpd, clipBobPhase(mesh, mesh.userData.lifePh), null);
     }
   });
   /* フェーズ41: 追尾対象を記録し（手動化の初期化にも使う）、手動時は
@@ -5382,7 +5522,10 @@ function raceLoop(now) {
       else myPhase += sdt * 0.7;
       // 蹄音（フェーズ22）: 歩様が1周期進むごとに1回、自馬の脚運びと同期させる
       // （1人用は約7.5mごとに gallopSound。ここでは位相周期＝1完歩ごとに鳴らす）
-      const gcyc = Math.floor(myPhase / (Math.PI * 2));
+      // フェーズ50: 周期の数え方を脚クリップ自身の周回に合わせる（取得できない間は距離位相）
+      const myMeshForSfx = horseMeshes.get(myName);
+      const myGallopAct = myMeshForSfx && myMeshForSfx.userData.anim && myMeshForSfx.userData.anim.actions ? myMeshForSfx.userData.anim.actions.Gallop : null;
+      const gcyc = myGallopAct ? Math.floor(myGallopAct.time / GALLOP_CLIP_DUR) : Math.floor(myPhase / (Math.PI * 2));
       if (gcyc !== lastGallopCycle) { lastGallopCycle = gcyc; if (racing && !watchMode && mySpeed > 6) sfx('gallop'); }
       checkInterference(sdt);
     }
@@ -5543,6 +5686,35 @@ function updateVisOffsets(dt) {
    なっていた。フェーズ19で位相・脚とも1人用の式・定数にそのまま戻す。
    sf は1人用どおり speed/17（底上げ×1.2の分は上限 1.15 側に寄る）。 */
 function strideLenOf(spd) { return 2.6 + clamp(spd / 17, 0, 1.15) * 2.6; }
+/* 脚クリップの再生レート（フェーズ50で実測ベースに作り替え）:
+   Gallop クリップを実測すると、接地の荷重中心で蹄が胴体に対して後方へ
+   動く速度は B_core ≒ 12.2 m/clip秒（tmp/measure-gait50.js、4蹄平均）。
+   無滑りの条件は timeScale = 速度 / B_core で、旧式 (0.12+sf×1.05) では
+   17m/s で接地コア平均 +2.9m/s・接地中央 +1.8m/s も脚が滑っていた。
+   s = V/12.2 では全速度域でコア平均の滑り ≒ 0（RMS も 17m/s で
+   3.59→2.58。残りはクリップ内の速度プロファイル形状によるもので、
+   レートだけでは消えない）。低速域は脚が止まって見えないよう旧式由来の
+   床（0.12+sf×0.55）を残す。歩様位相（strideLenOf 系）は従来どおりで、
+   物理・バランスには一切触らない。 */
+function gallopTimeScale(spd) {
+  const sf = clamp(spd / 17, 0, 1.15);
+  return Math.min(1.7, Math.max(spd / 12.2, 0.12 + sf * 0.55));
+}
+/* 胴体・騎手の上下動に使う歩様位相（フェーズ50）: 従来は距離位相（ph）が
+   源だったが、脚クリップは時計駆動で両者は独立に進むため、上下動の
+   ピークが接地に合ったりずれたりしていた。ここでは脚クリップ自身の位相
+   に同期させる。合成ボブの懸垂パルス（sin(ph−0.55) のピーク = 2.12 rad）
+   がクリップの懸垂相の中心（実測 2.29 rad）に来るよう −0.17 rad ずらす。
+   Gallop でない間（待機・ゴール後）は従来の距離位相にフォールバック。 */
+const GALLOP_CLIP_DUR = 0.5;
+function clipBobPhase(mesh, fallback) {
+  const a = mesh && mesh.userData.anim;
+  if (a && a.current === 'Gallop' && a.actions && a.actions.Gallop) {
+    const t = ((a.actions.Gallop.time % GALLOP_CLIP_DUR) + GALLOP_CLIP_DUR) % GALLOP_CLIP_DUR;
+    return t / GALLOP_CLIP_DUR * Math.PI * 2 - 0.17;
+  }
+  return fallback;
+}
 /* ---------- 土煙（フェーズ15） ----------
    ダートを蹴る土煙を、プール制スプライト（THREE.Points＋カスタムシェーダー）で
    描く。発生量は速度と馬群の密度に連動し、馬場が湿るほど減る（良1.0/稍重0.55/
@@ -5636,6 +5808,22 @@ if (new URLSearchParams(location.search).has('orbit') || new URLSearchParams(loc
   window.__km = {
     dustAlive: () => dust ? Array.from(dust.life).filter((v, i) => v < dust.maxLife[i]).length : -1,
     strideLenOf, coursePoint, trackPoint,
+    // 検証用（フェーズ50）: 脚クリップの無滑りレートと、馬マテリアルの実値
+    gaitProbe: () => ({ s6: +gallopTimeScale(6).toFixed(3), s13: +gallopTimeScale(13).toFixed(3), s17: +gallopTimeScale(17).toFixed(3), s1955: +gallopTimeScale(19.55).toFixed(3) }),
+    coatProbe: () => {
+      const m = (typeof pvMesh !== 'undefined' && pvMesh) || [...horseMeshes.values()][0];
+      if (!m) return null;
+      const out = {};
+      m.traverse(o => {
+        if (!o.isMesh || !o.material) return;
+        const nm = o.material.name;
+        if (nm === 'Coat' && !out.coat) out.coat = { roughness: o.material.roughness, normalScale: o.material.normalScale ? +o.material.normalScale.x.toFixed(2) : null, hasDetail: typeof o.material.onBeforeCompile === 'function' };
+        else if (nm === 'Hair' && !out.hair) out.hair = { roughness: o.material.roughness, normalScale: o.material.normalScale ? +o.material.normalScale.x.toFixed(2) : null };
+        else if (nm === 'Eye_Brown' && !out.eye) out.eye = { clearcoat: o.material.clearcoat != null ? +o.material.clearcoat.toFixed(2) : null, roughness: o.material.roughness };
+        else if (nm === 'Hoof' && !out.hoof) out.hoof = { roughness: o.material.roughness };
+      });
+      return out;
+    },
     // 検証用（フェーズ37）: 指定サーバー時刻における全ランナーの補間位置 {nick: [dist, lane]}。
     // 2画面で同じ rt を渡して返値を比べれば、画面間の位置ズレを数値で測れる。
     syncAt: rt => { const o = {}; sampleSnapshots(rt).forEach((v, k) => { o[k] = [+v.d.toFixed(2), +v.l.toFixed(2)]; }); return o; },
@@ -6101,16 +6289,22 @@ function applyHorseLife(mesh, dt, spd, ph, finishedAgo) {
   const t = mesh.userData.lifeT, seed = mesh.userData.lifeSeed || 0;
   const sf = clamp(spd / 17, 0, 1.15);
   const mul = (b, x, y, z) => { if (b) b.quaternion.multiply(_lifeQ.setFromEuler(_lifeE.set(x, y, z))); };
-  // 尾: 歩様と風で揺れる
+  // 尾: 歩様と風で揺れる。フェーズ50: 歩様位相（クリップ同期）に遅れて
+  // 伝わる縦のうねりを足し、走行中は尾が流れに乗って見えるようにする
   for (let i = 0; i < B.tail.length; i++) {
     mul(B.tail[i],
-      Math.sin(t * 2.2 + seed + i * 0.5) * 0.030 * (0.4 + sf),
+      Math.sin(t * 2.2 + seed + i * 0.5) * 0.030 * (0.4 + sf) + Math.sin(ph - 1.1 - i * 0.38) * 0.040 * sf,
       0,
       Math.sin(t * 1.6 + seed * 1.3 + i * 0.6) * 0.075 * (0.35 + sf));
   }
   // 首・頭: ギャロップの頷きに小さく同期＋静止時の小さな揺れ
+  // フェーズ50: 頷きを Neck2（頭寄り）にも小さく配り、首全体の波にする
   mul(B.neck[1], Math.sin(ph - 0.9) * 0.035 * sf, 0, Math.sin(t * 0.7 + seed) * 0.008);
+  if (B.neck[2]) mul(B.neck[2], Math.sin(ph - 1.15) * 0.016 * sf, 0, 0);
   mul(B.head, Math.sin(ph - 1.3) * 0.022 * sf, Math.sin(t * 0.43 + seed * 2.1) * 0.02, 0);
+  // 背骨のしなり（フェーズ50）: ギャロップ中は胸が歩様位相で小さく屈伸する
+  // （静止時の呼吸は下のブロックが同じボーンを使うため、速度で排他にする）
+  if (spd >= 0.5) mul(B.chest, Math.sin(ph - 0.55) * 0.020 * sf, 0, 0);
   // 耳: たまに片耳がピクッと動く
   const ud = mesh.userData;
   if (ud.earT < 0 && t > (ud.earNext || 0)) { ud.earT = 0; ud.earSide = Math.random() < 0.5 ? 0 : 1; ud.earNext = t + 1.5 + Math.random() * 4; }
@@ -6234,22 +6428,27 @@ function updateMeshes(dt) {
       else if (racing && spd <= 0.5 && d > RACE_DIST) setHorseAnim(mesh, 'Idle'); // ゴール後の流しで止まったら立ち姿へ
       if (!doAnim) perfStats.mixerSkipped++;
       else if (anim.current === 'Gallop' && racing) {
-        // フェーズ19: 1人用 stepHorse と同一の時計駆動に戻す:
-        //   mixer.update(dt × (0.12 + sf×1.05))
-        // 巡航では 2.34歩/s（sf=1）となり、世界スケール是正（1.000）と合わせて
-        // 画面上の歩幅が1人用と一致する。自馬は物理と同じ時計（frameTimeScale、
-        // フェーズ26以降は常に1）で進める。他馬はサーバー時刻で進むため実時間 dt のまま。
+        // フェーズ19: 1人用 stepHorse と同一の時計駆動。自馬は物理と同じ時計
+        // （frameTimeScale、フェーズ26以降は常に1）で進める。他馬はサーバー
+        // 時刻で進むため実時間 dt のまま。
         // フェーズ30: 間引き時は蓄積した adt を使うため歩様の進み方は同じ。
+        // フェーズ50: レートを実測ベースの無滑り式 gallopTimeScale に変更
+        // （旧 (0.12+sf×1.05) は高速域で脚が滑っていた）。
         const mdt = isMe ? adt * frameTimeScale : adt;
-        anim.mixer.update(mdt * (0.12 + sfH * 1.05));
+        anim.mixer.update(mdt * gallopTimeScale(spd));
         perfStats.mixerCalls++;
       } else {
         anim.mixer.update(adt); // Idle は等速（呼吸・耳・尾の動きを止めない）
         perfStats.mixerCalls++;
       }
     }
+    // フェーズ50: 胴体・騎手・命の演出に使う歩様位相は、脚クリップ自身の
+    // 位相に同期させる（ミキサーを進めた直後に読むため、このフレームの
+    // 脚の姿勢と上下動が一致する）
+    const bobPh = clipBobPhase(mesh, isMe ? myPhase : r.phase);
+    if (isMe) myBobPhase = bobPh;
     // 生き物らしさ（フェーズ44）: ミキサーがボーンを書き直した直後に微回転を重ねる
-    if (doAnim) applyHorseLife(mesh, adt, spd, isMe ? myPhase : r.phase, finishTimes.has(nick) ? raceClock - finishTimes.get(nick) : null);
+    if (doAnim) applyHorseLife(mesh, adt, spd, bobPh, finishTimes.has(nick) ? raceClock - finishTimes.get(nick) : null);
     if (mesh.userData.fallback) {
       mesh.children.forEach(c => { if (c.name === 'leg') c.rotation.x = Math.sin(raceClock * 10 + r.phase) * 0.5; });
     }
@@ -6267,7 +6466,7 @@ function updateMeshes(dt) {
       else if (d > RACE_DIST * 0.8) crouchF = 0.85;
       if (isMe && performance.now() < whipUntil) crouchF = Math.min(1.1, crouchF + 0.15);
       const crouch = clamp((spd - 12) / 6, 0, 1) * crouchF;
-      const ph = isMe ? myPhase : r.phase; // 胴体・騎手・カメラで共有する歩様位相（1人用 h.phase と同じ位置づけ）
+      const ph = bobPh; // 胴体・騎手で共有する歩様位相（フェーズ50: 脚クリップ位相に同期。旧: 距離位相）
       // 胴体・騎手の揺れはフェーズ19で 1人用 stepHorse の式・位相定数に統一。
       // フェーズ16では位相がクリップと距離ロックされていたため定数をクリップ
       // 実測に付け替えていたが、位相を1人用定義（距離駆動・歩幅カーブ）に戻した
@@ -6379,8 +6578,10 @@ function updateCamera(dt) {
      GLBのギャロップは約2.3歩/秒）とも速度変化とも無関係に揺れていた。
      振幅はいずれも1人用の値＝上限（酔い配慮）。 */
   const sf = clamp(mySpeed / 17, 0, 1.15); // 1人用 updateCamera と文字どおり同一の sf 定義（フェーズ19: ×1.2正規化をやめ1人用の式に統一）
-  const bobA = Math.sin(myPhase - 0.55) * 0.05 * sf;
-  const bobB = Math.pow(Math.max(0, Math.sin(myPhase - 0.55)), 2) * 0.05 * sf;
+  // フェーズ50: 揺れの位相も脚クリップに同期させる（振幅は従来どおり＝酔い配慮の上限のまま）
+  const camPh = myBobPhase != null ? myBobPhase : myPhase;
+  const bobA = Math.sin(camPh - 0.55) * 0.05 * sf;
+  const bobB = Math.pow(Math.max(0, Math.sin(camPh - 0.55)), 2) * 0.05 * sf;
   // 一人称: 馬の頭の少し後ろ・騎手の目線（1人用と同値）。自分の騎手は
   // 腕と手綱だけを残して描き（フェーズ24）、一人称専用に腕ポーズを
   // 変えて手綱を握る腕が首の左右に見えるようにする
