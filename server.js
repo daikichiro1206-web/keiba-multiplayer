@@ -20,7 +20,7 @@ const CAT = require('./catalog');
    混在状態のまま公開され、1200m指定が旧カタログの距離リストに無く黙って2000mに
    化けた。/health と認証応答でこの値を返し、クライアントが不一致を検出して
    画面に警告を出すことで、混在デプロイを即座に可視化する。 */
-const BUILD_VERSION = 'phase50';
+const BUILD_VERSION = 'phase51';
 /* 距離の受理: 数値化してから判定する（文字列 "1200" 等の型違いを黙って
    2000m に化けさせない）。不正値のフォールバック時はログに残す。 */
 function validDistance(v) {
@@ -734,11 +734,12 @@ function maybeStartCountdown(room) {
      「賭けない」を決めるまで発走しない（賭け忘れのまま始まらないための条件）。 */
   if (room.betMode && room.mode === 'jockey' && !room.solo && !ms.every(m => m.betDone || m.betSkip)) return;
   buildField(room);
-  /* 部屋レース（マルチ騎手モード）だけ、発走前に「ゲートタイミング合わせ」
-     フェーズを挟む（フェーズ35）。従来は準備OKが揃った瞬間にカウントダウンが
+  /* 騎手モードは発走前に「ゲートタイミング合わせ」フェーズを挟む
+     （フェーズ35: 部屋レース）。従来は準備OKが揃った瞬間にカウントダウンが
      始まり、スタートダッシュのタイミングバー入力が間に合わなかった。
-     ソロ・観戦は従来どおり即カウントダウン（フロー不変）。 */
-  if (room.mode === 'jockey' && !room.solo) { startGateTiming(room); return; }
+     フェーズ51: ソロも部屋と同じ手順に統一（タイミング確定→カウントダウン
+     →発走）。観戦だけは従来どおり即カウントダウン（フロー不変）。 */
+  if (room.mode === 'jockey') { startGateTiming(room); return; }
   beginCountdown(room);
 }
 /* ゲートタイミング合わせフェーズ（フェーズ35）: 全員にタイミングバー入力を
@@ -1857,7 +1858,8 @@ wss.on('connection', ws => {
     }
     switch (msg.type) {
       case 'soloStart': {
-        // 独りモード: 部屋コード不要。自分＋NPC17頭で即カウントダウンへ
+        // 独りモード: 部屋コード不要。自分＋NPC17頭。発走手順は部屋と同じ
+        // （タイミング合わせ→カウントダウン→発走。フェーズ51で統一）
         if (room) leaveRoom(room, nickname);
         room = createRoom(nickname);
         room.solo = true;
