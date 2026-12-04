@@ -733,7 +733,7 @@ document.addEventListener('contextmenu', e => {
    「画面フェーズ25×サーバーフェーズ24」の混在状態が公開され、1200mが2000mに
    化ける・新機能が無い、という事故になった。起動時に /health の version と
    照合し、不一致なら警告バナーを出して無言の劣化を防ぐ。 */
-const CLIENT_BUILD = 'phase50';
+const CLIENT_BUILD = 'phase51';
 function checkServerVersion(serverVersion) {
   if (!serverVersion || serverVersion === CLIENT_BUILD) return;
   const el = $('verWarn');
@@ -3935,10 +3935,11 @@ function prepareRaceView(m) {
   racing = false;
   modelReady.then(() => setupField(m.field)); // 騎手GLB未読込のまま仮馬で組まない
 }
-/* ゲートタイミング合わせフェーズ（フェーズ35・部屋レースのみ）:
+/* ゲートタイミング合わせフェーズ（フェーズ35・部屋レース／フェーズ51でソロも）:
    準備OKが揃っても即カウントダウンには入らず、まず全員がタイミングバーを
    入力する。サーバーが全員分（または制限時間で自動確定）を受け付けたら
-   countdown が届くので、ここではカウントダウン表示は出さない。 */
+   countdown が届くので、ここではカウントダウン表示は出さない。
+   ソロは自分が入力した時点で全員分が揃うため、そのままカウントダウンへ進む。 */
 function startGateTimingPhase(m) {
   prepareRaceView(m);
   watchMode = false;
@@ -3963,7 +3964,7 @@ function startCountdown(m) {
       gatePending = { gateT: myGate.gateT, boost: myGate.boost };
       gatePressed = true;
       $('gateUI').classList.add('hidden');
-    } else showGateUI(); // ソロ・観戦（従来フロー）: カウントダウン中にタイミング入力
+    } else showGateUI(); // 保険の従来フロー: タイミング合わせを経ていない場合だけカウントダウン中に入力を出す（通常はソロ・部屋とも gateTiming 先行）
     gatePhase = false;
   }
   /* カウントダウン（フェーズ22で根本修正）: 以前は #countdown の CSS が
@@ -4503,11 +4504,18 @@ function showGateUI() {
     $('gateNeedle').style.left = `calc(${(gateNeedlePos() * 100).toFixed(1)}% - 2px)`;
     /* タイミング合わせ中は「全員の入力待ち」状況と自動確定までの目安を表示する */
     if (gatePhase) {
-      const ps = (roomState && roomState.players) || [];
-      const done = ps.filter(p => p.gateDone).length;
-      $('gateWait').textContent = gatePressed
-        ? `✅ 入力完了！ 全員の入力を待っています（${done}/${ps.length}人）`
-        : `全員のタイミング入力待ち… あと約${Math.max(0, Math.ceil((gatePhaseEndsAt - Date.now()) / 1000))}秒で自動確定（${done}/${ps.length}人入力済み）`;
+      if (soloMode) {
+        // ソロ（フェーズ51）: 待つ相手はいないので自分の入力だけを案内する
+        $('gateWait').textContent = gatePressed
+          ? '✅ 入力完了！ まもなくカウントダウン'
+          : `スタートダッシュのタイミングを決めてね（あと約${Math.max(0, Math.ceil((gatePhaseEndsAt - Date.now()) / 1000))}秒で自動確定）`;
+      } else {
+        const ps = (roomState && roomState.players) || [];
+        const done = ps.filter(p => p.gateDone).length;
+        $('gateWait').textContent = gatePressed
+          ? `✅ 入力完了！ 全員の入力を待っています（${done}/${ps.length}人）`
+          : `全員のタイミング入力待ち… あと約${Math.max(0, Math.ceil((gatePhaseEndsAt - Date.now()) / 1000))}秒で自動確定（${done}/${ps.length}人入力済み）`;
+      }
     }
     gateRaf = requestAnimationFrame(anim);
   };
@@ -4736,7 +4744,7 @@ function updateWatchCamera(dt) {
     if (pickNick) target = runnerWorld(pickNick[0]) || lp;
   }
   const rightX = -target.dz, rightZ = target.dx;
-  const lerpK = Math.min(1, dt * 3.2);
+  const lerpK = 1 - Math.exp(-3.2 * Math.max(0, dt)); // フェーズ51: 指数形（フレームレート非依存の時定数）
   const setCam = (x, y, z, lx, ly, lz) => {
     camera.position.x += (x - camera.position.x) * lerpK;
     camera.position.y += (y - camera.position.y) * lerpK;
@@ -4761,7 +4769,7 @@ function updateWatchCamera(dt) {
     camera.position.set(cx, cy, cz);
     camera.lookAt(lp.x, 1.4, lp.z);
   }
-  if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix(); }
+  if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * (1 - Math.exp(-5 * Math.max(0, dt))); camera.updateProjectionMatrix(); } // フェーズ51: 指数形
   if (sunLight) { sunLight.position.set(lp.x + SUN_OFF.x, SUN_OFF.y, lp.z + SUN_OFF.z); sunLight.target.position.set(lp.x, 0, lp.z); }
   watchFocusNick = (camMode === 'bet' && betState && betState.picks.length)
     ? (([...runners.entries()].find(([, r]) => betState.picks.includes(r.horseName)) || [])[0] || lead) : lead;
@@ -4790,7 +4798,18 @@ function replayFrameAt(t) {
   let lo = 0, hi = F.length - 1;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (F[mid].t <= t) lo = mid; else hi = mid; }
   const a = F[lo], b = F[hi], k = (t - a.t) / Math.max(0.0001, b.t - a.t);
-  return { t, d: a.d.map((v, i) => v + (b.d[i] - v) * k), l: a.l.map((v, i) => v + (b.l[i] - v) * k) };
+  /* フェーズ51: 線形補間だと記録点（約0.12s間隔）ごとに速度が階段状に
+     変わるため、Catmull-Rom で速度まで滑らかにつなぐ。前後の記録点が
+     無い端では隣接点で代用し、結果は区間端点の範囲にクランプして
+     overshoot（記録に無い追い越し等）を防ぐ。記録点ちょうどでは
+     従来どおり記録値そのものを返す。 */
+  const p0 = F[Math.max(0, lo - 1)], p3 = F[Math.min(F.length - 1, hi + 1)];
+  const cr = (q0, q1, q2, q3) => {
+    const k2 = k * k, k3 = k2 * k;
+    const v = 0.5 * ((2 * q1) + (-q0 + q2) * k + (2 * q0 - 5 * q1 + 4 * q2 - q3) * k2 + (-q0 + 3 * q1 - 3 * q2 + q3) * k3);
+    return Math.max(Math.min(q1, q2), Math.min(Math.max(q1, q2), v));
+  };
+  return { t, d: a.d.map((v, i) => cr(p0.d[i], v, b.d[i], p3.d[i])), l: a.l.map((v, i) => cr(p0.l[i], v, b.l[i], p3.l[i])) };
 }
 function startReplay() {
   if (replayFrames.length < 10) return;
@@ -5228,8 +5247,10 @@ function stepPhysics(dt, now) {
         （オフセット = 受信ローカル時刻 − rt の直近6秒での最小値。
          一番速く届いた便が最も真値に近い、というネットコードの定石）
      3. 描画は「推定サーバー現在時刻 − INTERP_DELAY_SEC」の位置を、
-        その時刻を挟む2つのスナップショットから線形補間して決める
-        （フェーズ42: INTERP_DELAY_SEC = 0 とし、現在時刻を速度外挿で読む）
+        その時刻を挟む2つのスナップショットから補間して決める
+        （フェーズ42: INTERP_DELAY_SEC = 0 とし、現在時刻を速度外挿で読む。
+         フェーズ51: 補間を線形から3次 Hermite へ変更し速度まで連続化、
+         オフセット推定の適用にはスルー制限を追加。詳細は各所のコメント）
    描画位置はスナップショット列と推定時刻だけで決まるため、受信タイミング
    の揺れはオフセット推定の誤差（通常は数十ms＝距離で数十cm）までしか
    効かない。外挿は最新スナップショットより先を読む場合だけ（最大0.3秒）。
@@ -5249,19 +5270,48 @@ const INTERP_DELAY_SEC = 0; // フェーズ42: 遅延ゼロ。全員が「推定
 const SNAP_RT_SPAN = 2.5;      // スナップショットを保持する rt の幅（秒）
 let snapBuf = [];              // [{ rt, pos: Map(nickname -> {d, l, s}) }]
 let rtOffSamples = [];         // [{ p, off }] off = 受信ローカル秒 − rt
-let rtOffsetEst = null;        // サーバーレース時計のオフセット推定
+let rtOffsetEst = null;        // サーバーレース時計のオフセット推定（目標値: 直近6秒の最小値）
+let rtOffsetCur = null;        // 適用中オフセット（フェーズ51: スルー制限で滑らかに追随）
+let rtOffLastPerf = null;      // スルー前進に使った直近の perfSec
 let lastStateRt = -1;          // 直近に受けた rt（レース切替/早回しの検出用）
+/* フェーズ51: オフセット推定の「跳び」を描画に持ち込まない。
+   従来は rtOffsetEst（直近6秒ウィンドウの最小値）をそのまま使っていたため、
+   (a) より速い便が届いた瞬間に推定が下へ跳び、(b) 最速サンプルが6秒
+   ウィンドウから失効した瞬間に推定が上へ跳び、その跳び幅（数十ms）×
+   速度（最大17m/s）ぶん全頭の描画位置が1フレームで一斉に前後へ跳んでいた
+   （実測ハーネス tmp/smooth51-measure.js 条件B: 後方ジャンプ最大0.286m）。
+   適用値 rtOffsetCur は目標へ最大 0.35 オフセット秒/実秒でしか動かさず、
+   数十msの推定変化を約0.1〜0.2秒に分散させる。初回確定とレース切替・
+   早回しの検出時は即時スナップする（正当な大きな変化を遅らせない）。
+   推定そのもの（目標値の計算）は従来どおりで、noteMyServerEcho も
+   従来どおり目標値を使う。 */
+const RT_OFF_SLEW = 0.35;      // 適用オフセットの最大変化率（オフセット秒/実秒）
 function resetSyncState() {
-  snapBuf = []; rtOffSamples = []; rtOffsetEst = null; lastStateRt = -1;
+  snapBuf = []; rtOffSamples = []; rtOffsetEst = null; rtOffsetCur = null; rtOffLastPerf = null; lastStateRt = -1;
+}
+function advanceRtOffset(perfSec) {
+  if (rtOffsetEst == null) { rtOffsetCur = null; rtOffLastPerf = perfSec; return; }
+  if (rtOffsetCur == null) { rtOffsetCur = rtOffsetEst; rtOffLastPerf = perfSec; return; } // 初回・リセット後は即時確定
+  const dtP = rtOffLastPerf == null ? 0 : Math.min(0.25, Math.max(0, perfSec - rtOffLastPerf));
+  rtOffLastPerf = perfSec;
+  const maxMove = RT_OFF_SLEW * dtP;
+  const diff = rtOffsetEst - rtOffsetCur;
+  rtOffsetCur += Math.max(-maxMove, Math.min(maxMove, diff));
 }
 function noteStateRt(rt, perfSec) {
   if (lastStateRt >= 0) {
     if (rt < lastStateRt - 0.5) {
       // レースが切り替わった（rt が 0 付近へ戻った）: 時計対応ごと作り直す
-      snapBuf = []; rtOffSamples = []; rtOffsetEst = null;
+      snapBuf = []; rtOffSamples = []; rtOffsetEst = null; rtOffsetCur = null; rtOffLastPerf = null;
     } else if (rt > lastStateRt + 0.5) {
-      // 観戦スキップ等の早回し: 跳躍前のスナップショットは補間に使えない
+      // 早回し or 配信停滞で rt が前方へ跳んだ。跳躍前のスナップショットは
+      // 補間に使えない。オフセット自体は、今回の便の off が推定と大きく
+      // ずれていれば基点変更（観戦スキップ）とみなして作り直し、ずれが
+      // 小さければ単なる停滞なので推定を維持する（停滞明けに跳ばないため）
       snapBuf = [];
+      if (rtOffsetEst != null && Math.abs((perfSec - rt) - rtOffsetEst) > 0.5) {
+        rtOffSamples = []; rtOffsetEst = null; rtOffsetCur = null; rtOffLastPerf = null;
+      }
     }
   }
   lastStateRt = rt;
@@ -5270,9 +5320,11 @@ function noteStateRt(rt, perfSec) {
   let m = Infinity;
   for (const s of rtOffSamples) if (s.off < m) m = s.off;
   rtOffsetEst = m === Infinity ? null : m;
+  advanceRtOffset(perfSec);
 }
 function estServerRt(perfSec) {
-  return rtOffsetEst == null ? null : perfSec - rtOffsetEst;
+  advanceRtOffset(perfSec);
+  return rtOffsetCur == null ? null : perfSec - rtOffsetCur;
 }
 function pushSnapshot(rt, entries) {
   const pos = new Map();
@@ -5281,30 +5333,96 @@ function pushSnapshot(rt, entries) {
   while (snapBuf.length > 2 && snapBuf[1].rt < rt - SNAP_RT_SPAN) snapBuf.shift();
   while (snapBuf.length > 40) snapBuf.shift();
 }
+/* フェーズ51: 補間を線形から3次 Hermite へ。
+   従来の線形補間は位置こそ連続だが速度が10Hzの区間ごとに階段状に変わり、
+   他馬の動きと脚アニメ駆動速度（animSpeed）に 100ms 周期の脈動が出ていた
+   （実測: 描画速度ステップ RMS 0.73 m/s、レーン速度ステップ RMS 2.46 lane/s）。
+   Hermite は端点の位置＋速度を通るため速度まで連続になる。距離の端点速度は
+   配信に含まれる実速度 s をそのまま使い、レーンは速度が配信されないため
+   隣接スナップショットからの中央差分で推定する（区間の両側で同じ推定値を
+   使うのでレーンも C1 連続）。端点速度が区間平均とかけ離れている場合は
+   Fritsch–Carlson 型の制限で overshoot を防ぎ、最終結果も端点の範囲に
+   クランプする。スナップショット時刻ちょうどでは従来どおり配信値そのもの
+   を返し（ノット厳密性）、同じバッファ＋同じクエリ時刻には全クライアント
+   同じ値を返す決定性も従来どおり（フェーズ37の原則は不変）。
+   戻り値には距離の解析微分 v を追加し、脚アニメの駆動速度に使う。 */
+function limitHermiteVel(v0, v1, avg) {
+  if (!isFinite(v0)) v0 = avg;
+  if (!isFinite(v1)) v1 = avg;
+  if (Math.abs(avg) < 1e-9) return [0, 0];
+  let a = v0 / avg, b = v1 / avg;
+  if (a < 0) a = 0;
+  if (b < 0) b = 0;
+  const q = a * a + b * b;
+  if (q > 9) { const t = 3 / Math.sqrt(q); a *= t; b *= t; }
+  return [a * avg, b * avg];
+}
+function hermiteAt(p0, p1, v0, v1, h, k) {
+  const k2 = k * k, k3 = k2 * k;
+  return (2 * k3 - 3 * k2 + 1) * p0 + (k3 - 2 * k2 + k) * h * v0 + (-2 * k3 + 3 * k2) * p1 + (k3 - k2) * h * v1;
+}
+function hermiteDerivAt(p0, p1, v0, v1, h, k) {
+  const k2 = k * k;
+  return ((6 * k2 - 6 * k) * p0 + (3 * k2 - 4 * k + 1) * h * v0 + (-6 * k2 + 6 * k) * p1 + (3 * k2 - 2 * k) * h * v1) / h;
+}
+/* スナップショット idx におけるレーン速度の推定（中央差分。端では片側差分） */
+function laneVelAt(idx, nick) {
+  const cur = snapBuf[idx] && snapBuf[idx].pos.get(nick);
+  if (!cur) return 0;
+  const prev = idx > 0 ? snapBuf[idx - 1] : null;
+  const next = idx < snapBuf.length - 1 ? snapBuf[idx + 1] : null;
+  const pv = prev ? prev.pos.get(nick) : null;
+  const nv = next ? next.pos.get(nick) : null;
+  if (pv && nv) return (nv.l - pv.l) / Math.max(1e-6, next.rt - prev.rt);
+  if (nv) return (nv.l - cur.l) / Math.max(1e-6, next.rt - snapBuf[idx].rt);
+  if (pv) return (cur.l - pv.l) / Math.max(1e-6, snapBuf[idx].rt - prev.rt);
+  return 0;
+}
 function sampleSnapshots(rtQuery) {
   const out = new Map();
   if (!snapBuf.length || rtQuery == null) return out;
   const first = snapBuf[0], last = snapBuf[snapBuf.length - 1];
   if (rtQuery <= first.rt) {
-    first.pos.forEach((v, k) => out.set(k, { d: v.d, l: v.l }));
+    first.pos.forEach((v, k) => out.set(k, { d: v.d, l: v.l, v: v.s }));
     return out;
   }
   if (rtQuery >= last.rt) {
-    // 最新より先: 速度で最大0.3秒だけ外挿（通常は描画遅延の範囲内では起きない）
+    // 最新より先: 速度＋直近の加速度（±4m/s²に制限）で最大0.3秒だけ外挿。
+    // フェーズ51で加速度項を足し、外挿→補間へ切り替わる瞬間の速度段差を減らす
     const extra = Math.min(0.3, rtQuery - last.rt);
-    last.pos.forEach((v, k) => out.set(k, { d: v.d + v.s * extra, l: v.l }));
+    const prev = snapBuf.length > 1 ? snapBuf[snapBuf.length - 2] : null;
+    last.pos.forEach((v, k) => {
+      let acc = 0;
+      const pv = prev ? prev.pos.get(k) : null;
+      if (pv && last.rt > prev.rt) acc = Math.max(-4, Math.min(4, (v.s - pv.s) / (last.rt - prev.rt)));
+      // レーンも推定速度で外挿する（従来は最新値で凍結され、次の便が届いた
+      // 瞬間に最大0.2レーン跳んでいた。実測: レーン速度ステップ 11.8 lane/s）
+      const lv = laneVelAt(snapBuf.length - 1, k);
+      const lExt = Math.max(-0.5, Math.min(0.5, lv * extra));
+      out.set(k, { d: v.d + v.s * extra + 0.5 * acc * extra * extra, l: v.l + lExt, v: Math.max(0, v.s + acc * extra) });
+    });
     return out;
   }
   let i = snapBuf.length - 1;
   while (i > 0 && snapBuf[i].rt > rtQuery) i--;
   const a = snapBuf[i], b = snapBuf[i + 1];
-  const k = (rtQuery - a.rt) / Math.max(1e-6, b.rt - a.rt);
-  b.pos.forEach((v, nick) => {
+  const h = Math.max(1e-6, b.rt - a.rt);
+  const k = (rtQuery - a.rt) / h;
+  b.pos.forEach((vb, nick) => {
     const va = a.pos.get(nick);
-    if (!va) out.set(nick, { d: v.d, l: v.l });
-    else out.set(nick, { d: va.d + (v.d - va.d) * k, l: va.l + (v.l - va.l) * k });
+    if (!va) { out.set(nick, { d: vb.d, l: vb.l, v: vb.s }); return; }
+    const avgD = (vb.d - va.d) / h;
+    const wD = limitHermiteVel(va.s, vb.s, avgD);
+    let d = hermiteAt(va.d, vb.d, wD[0], wD[1], h, k);
+    d = Math.max(Math.min(va.d, vb.d), Math.min(Math.max(va.d, vb.d), d)); // overshoot 防止
+    const vel = Math.max(0, Math.min(30, hermiteDerivAt(va.d, vb.d, wD[0], wD[1], h, k)));
+    const avgL = (vb.l - va.l) / h;
+    const wL = limitHermiteVel(laneVelAt(i, nick), laneVelAt(i + 1, nick), avgL);
+    let l = hermiteAt(va.l, vb.l, wL[0], wL[1], h, k);
+    l = Math.max(Math.min(va.l, vb.l), Math.min(Math.max(va.l, vb.l), l));
+    out.set(nick, { d, l, v: vel });
   });
-  a.pos.forEach((v, nick) => { if (!out.has(nick)) out.set(nick, { d: v.d, l: v.l }); });
+  a.pos.forEach((v, nick) => { if (!out.has(nick)) out.set(nick, { d: v.d, l: v.l, v: v.s }); });
   return out;
 }
 /* ==== フェーズ37 同期基盤（ここまで） ==== */
@@ -5393,12 +5511,25 @@ function smoothRunner(r, nick, dt, now) {
   if (pos) {
     r.smoothDist = pos.d;
     r.smoothLane = pos.l;
+    if (typeof pos.v === 'number') {
+      /* フェーズ51: 脚アニメの駆動速度（animSpeed）は補間の解析微分を使う。
+         従来は「フレーム間の描画距離の差分 ÷ フレーム dt」で、補間の速度
+         階段とフレームレートの揺れの両方をそのまま拾い、歩様の速さが
+         100ms 周期で脈打っていた。解析微分はフレームレートに依存せず、
+         残る区間境界の微小な段差は τ=0.08秒の EMA で吸収する。 */
+      const kE = 1 - Math.exp(-Math.max(0, dt) / 0.08);
+      r.animSpeed = r.animSpeed + (pos.v - r.animSpeed) * kE;
+      return;
+    }
   } else {
     const age = r.stateAt ? Math.min(0.30, Math.max(0, (now - r.stateAt) / 1000) + 1 / 6) : 0;
     const tDist = r.dist + (r.speed || 0) * age;
     const tLane = r.lane + (r.laneVel || 0) * age;
-    r.smoothDist += (tDist - r.smoothDist) * Math.min(1, dt * 6);
-    r.smoothLane += (tLane - r.smoothLane) * Math.min(1, dt * 6);
+    // フェーズ51: 平滑係数を指数形（1−exp(−6dt)）にし、フレームレートが
+    // 変わっても同じ時定数で追従させる（旧 dt*6 は高fpsで効きすぎた）
+    const kS = 1 - Math.exp(-6 * Math.max(0, dt));
+    r.smoothDist += (tDist - r.smoothDist) * kS;
+    r.smoothLane += (tLane - r.smoothLane) * kS;
   }
   r.animSpeed = dt > 0 ? (r.smoothDist - prev) / dt : 0;
 }
@@ -6589,7 +6720,7 @@ function updateCamera(dt) {
   const camX = p.x - fwdX * 0.22, camZ = p.z - fwdZ * 0.22;
   camera.position.set(camX, 2.52 + bobA + bobB, camZ);
   const lookTarget = lookHeld ? (lookHeld === 'L' ? -1.05 : lookHeld === 'R' ? 1.05 : (lookYaw >= 0 ? 2.95 : -2.95)) : dragYaw;
-  lookYaw += (lookTarget - lookYaw) * Math.min(1, dt * 8);
+  lookYaw += (lookTarget - lookYaw) * (1 - Math.exp(-8 * Math.max(0, dt))); // フェーズ51: 指数形にしフレームレート変動でも同じ時定数に
   const ly = lookYaw;
   const lx = fwdX * Math.cos(ly) + rightX * Math.sin(ly);
   const lz = fwdZ * Math.cos(ly) + rightZ * Math.sin(ly);
@@ -6622,7 +6753,7 @@ function updateCamera(dt) {
     camera.rotation.z += 0.02 * jk * jk * Math.sin(nowC * 0.09);
   }
   const targetFov = 66 + sf * 7 + (paceKey === 'pushL' ? 2.5 : 0);
-  if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix(); }
+  if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-5 * Math.max(0, dt))); camera.updateProjectionMatrix(); } // フェーズ51: 指数形
   // 自分の騎手は一人称では腕＋手綱だけ描く（頭・首・胴体は出さない。フェーズ24）
   const myMesh = horseMeshes.get(myName);
   if (myMesh) setOwnRiderFP(myMesh.userData.vis, true);
